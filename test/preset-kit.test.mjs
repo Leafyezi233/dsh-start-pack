@@ -275,7 +275,8 @@ test('all eleven patches use host services and keep compaction and delegation wi
       if (preset === 'pp-self-audit') {
         const verifierRow = delegation.find(({ id }) => id === 'tool-subagent-verifier');
         const verifier = resolveExpression(verifierRow.config, { splitControl: true, independentPreset: false });
-        assert.deepEqual(verifier.toolFilter.allow, ['read', 'glob', 'grep', 'skill', 'send_message', 'swarm_board']);
+        // Legacy native masks address inherited/global tools, not the child-local board.
+        assert.deepEqual(verifier.toolFilter.allow, ['read', 'glob', 'grep', 'skill', 'send_message']);
       }
       if (preset === 'pp-delegate') {
         assert.equal(delegation.find(({ id }) => id === 'tool-subagent-worker').config.provider, 'spawn');

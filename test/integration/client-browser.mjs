@@ -12,8 +12,8 @@ assert.ok(dshPrefix && playwrightPrefix,
   "Pass the standalone DSH install prefix, Playwright install prefix, and optionally a Chromium executable");
 const fromDsh = createRequire(join(resolve(dshPrefix), "package.json"));
 const fromPlaywright = createRequire(join(resolve(playwrightPrefix), "package.json"));
-const { chromium } = fromPlaywright("playwright");
-const checkout = fileURLToPath(new URL("../../", import.meta.url));
+const { chromium } = fromPlaywright("playwright-core");
+const checkout = process.env.POWERPACK_BROWSER_BUNDLE ?? fileURLToPath(new URL("../../", import.meta.url));
 const home = await mkdtemp(join(tmpdir(), "dsh-powerpack-browser-"));
 const profileName = "powerpack-browser";
 process.env.DSH_HOME = join(home, "dsh");
@@ -111,7 +111,7 @@ try {
   token = authenticated.searchParams.get("token");
   assert.ok(token, "DSH did not provide an authentication token");
   browser = await chromium.launch({ executablePath });
-  const page = await browser.newPage({ locale: "en-US" });
+  const page = await browser.newPage({ locale: "en-US", permissions: ["clipboard-read", "clipboard-write"] });
   page.setDefaultTimeout(15000);
   const browserErrors = [];
   let idleStatusRequests = 0;
@@ -162,6 +162,15 @@ try {
   await clickThroughOnboarding(openPowerpack);
   const panel = page.locator('[data-plugin-item-detail="powerpack"]');
   await panel.getByText(/Permission and sandbox audit|权限与沙箱审计/).waitFor();
+  const searchCard = panel.getByRole("heading", { name: /^(Web search|联网搜索)$/ }).locator("../..");
+  await searchCard.getByText(/Default DeepSeek provider|使用 DeepSeek 默认搜索源/).waitFor();
+  for (const provider of ["aggregation", "searxng"]) {
+    const command = "dsh plugin --profile web add dsh-web-search-" + provider;
+    const row = searchCard.getByText(command, { exact: true }).locator("..");
+    await row.getByRole("button", { name: /^(Copy command|复制命令)$/ }).click();
+    await row.getByRole("button", { name: /^(Copied|已复制)$/ }).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), command);
+  }
   const primary = ["pp-brief", "pp-build", "pp-review", "pp-swarm-full"];
   const advanced = ["pp-architect", "pp-self-audit", "pp-batch", "pp-swarm-scout", "pp-swarm-lite", "pp-swarm-auto", "pp-delegate"];
   for (const id of [...primary, ...advanced])

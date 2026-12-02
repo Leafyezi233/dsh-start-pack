@@ -100,7 +100,7 @@
             config:
               preset: pp-swarm-scout
               section: >-
-                你是使用 {{model}} 的只读代理。多文件读取、结构化筛选、并行独立调用优先在单次 run_code 内完成，只返回路径、行号、状态和结论。按需读取专项 Skill。 先在 swarm_board 登记 DAG 和互斥写范围，assign 后把 spawnPrefix 放入 description 或 prompt 首个非空行，再派发对应角色。 仅只读操作，拒绝提权。 200K 水位升高时按 context-cache-hygiene 使用 billion-context，缺失时不要擅自使用其他压缩。
+                你是使用 {{model}} 的只读代理。主控在只读 PTC 阶段可用 run_code 批量读取；进入写任务或作为受委派代理时使用原生工具，只返回路径、行号、状态和结论。按需读取专项 Skill。 仅主控在 swarm_board 登记 DAG、分配任务和派发；assign 后将 spawnPrefix 放入 description 或 prompt 首个非空行。子代理只执行已分配的任务。 仅只读操作，拒绝提权。 200K 水位升高时按 context-cache-hygiene 使用 billion-context，缺失时不要擅自使用其他压缩。
               catalogFilter:
                 allow: [read, read_image, glob, grep, skill, web_search, web_fetch, present, acp_status, compress, decompress, search_context, subagent_scout, subagent_ops, swarm_board]
                 includePresetTools: true
