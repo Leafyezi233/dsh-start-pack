@@ -7,7 +7,7 @@ when_to_use: *triggers
 
 # 上下文与前缀缓存
 
-通过宿主现有状态确认当前预设、模型、工具集合和压缩提供方。安装有 billion-context 时检查其实际接管状态，再使用当前环境提供的 `/acp-cache` 或状态工具。原生压缩档使用宿主原有命令与状态界面。
+通过宿主现有状态确认当前预设、模型、工具集合和压缩提供方。Powerpack 默认优先复用 `billion-context` 并禁用原生基础压缩（仅在显式开启 `compaction.fallbackToNative` 时启用兜底）；按 200K 默认预算在 75%（150K）预警、82%（164K）触发检查点并建议结合 `acp_status` / `compress` / `search_context` / `decompress` 治理上下文。安装有 billion-context 时检查其实际接管状态，再使用当前环境提供的 `/acp-cache` 或状态工具。
 
 ## 保持稳定前缀
 
