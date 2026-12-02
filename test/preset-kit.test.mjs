@@ -242,7 +242,7 @@ test('all eleven patches use host services and keep compaction and delegation wi
       assert.ok(!plugins.has('tool-ask-user') && !plugins.has('planning'));
       assert.equal(plugins.get('tool-goal').config.blockedAfterConsecutiveRounds, 3);
     }
-    if (['pp-build', 'pp-delegate'].includes(preset)) {
+    if (['pp-build', 'pp-delegate', 'pp-self-audit'].includes(preset)) {
       const delegation = plugins.get('delegation').config;
       const listRow = delegation.find(({ id }) => id === 'tool-subagent-list-agents');
       const exploreRow = delegation.find(({ id }) => id === 'tool-subagent-explore');
@@ -271,6 +271,11 @@ test('all eleven patches use host services and keep compaction and delegation wi
         assert.deepEqual(resolveExpression(exploreRow.config, { splitControl, independentPreset: true }), {
           provider: 'spawn', toolName: 'subagent_explore', agentPreset: 'pp-review',
         });
+      }
+      if (preset === 'pp-self-audit') {
+        const verifierRow = delegation.find(({ id }) => id === 'tool-subagent-verifier');
+        const verifier = resolveExpression(verifierRow.config, { splitControl: true, independentPreset: false });
+        assert.deepEqual(verifier.toolFilter.allow, ['read', 'glob', 'grep', 'skill', 'send_message', 'swarm_board']);
       }
       if (preset === 'pp-delegate') {
         assert.equal(delegation.find(({ id }) => id === 'tool-subagent-worker').config.provider, 'spawn');

@@ -115,7 +115,7 @@
                       ...config,
                       backgroundMode: 'continuable',
                       persona: 'You are a Powerpack read-only exploration agent. Gather evidence and report findings.',
-                      toolFilter: { allow: ['read', 'glob', 'grep', 'skill', 'send_message'] }
+                      toolFilter: { allow: ['read', 'glob', 'grep', 'skill', 'send_message', 'swarm_board'] }
                     };
                   })()
           - id: tool-ask-user
