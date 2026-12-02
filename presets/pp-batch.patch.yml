@@ -55,42 +55,6 @@
                   thresholdChars: 10240
                   headChars: 5120
                   tailChars: 1536
-          - id: delegation
-            name: 'cordis:group'
-            group: true
-            isolate:
-              workflowEngine: true
-            config:
-              - id: tool-subagent-control
-                name: '@deepseek-ai/dsh-tool-subagent-control'
-              - id: tool-subagent-list-agents
-                name: '@deepseek-ai/dsh-tool-subagent-control/list-agents'
-                disabled: !!js >-
-                  (() => {
-                    const requireHost = process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext')?.installAnchor ?? baseUrl);
-                    try {
-                      requireHost.resolve('@deepseek-ai/dsh-tool-subagent-control/list-agents');
-                      return false;
-                    } catch (error) {
-                      if (error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED' || error.code === 'MODULE_NOT_FOUND') return true;
-                      throw error;
-                    }
-                  })()
-              - id: tool-subagent-explore
-                name: '@deepseek-ai/dsh-tool-subagent'
-                config: !!js >-
-                  (() => {
-                    const requireHost = process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext')?.installAnchor ?? baseUrl);
-                    const config = { provider: 'spawn', toolName: 'subagent_explore' };
-                    const { Config } = requireHost('@deepseek-ai/dsh-tool-subagent');
-                    if (Config?.dict && Object.hasOwn(Config.dict, 'agentPreset')) return { ...config, agentPreset: 'pp-review' };
-                    return {
-                      ...config,
-                      backgroundMode: 'continuable',
-                      persona: 'You are a Powerpack read-only exploration agent. Gather evidence and report findings.',
-                      toolFilter: { allow: ['read', 'glob', 'grep', 'skill', 'send_message'] }
-                    };
-                  })()
           - id: tool-todo
             name: '@deepseek-ai/dsh-tool-todo'
             config:

@@ -63,6 +63,9 @@ test('a scoped coder validates with the native read-only shell without granting 
   };
   runtime.created(child, reservation);
   const command = 'node --test test/file.test.mjs';
+  assert.match(runtime.guard({ agent, name: 'bash', arguments: { command: 'git status' } }), /overlap/);
+  agent.ctx.get = key => key === 'sandboxPolicy' ? { resolve: () => ({ mode: 'read-only' }) }
+    : key === 'shell' ? services.shell : undefined;
   assert.equal(runtime.guard({ agent, name: 'bash', arguments: { command: 'git status' } }), undefined);
   assert.match(runtime.guard({ agent: child, name: 'bash', arguments: { command } }), /scope/);
   const result = await runtime.board(child, { action: 'verify', command }, new AbortController().signal);

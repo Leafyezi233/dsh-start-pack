@@ -27,7 +27,7 @@ test('read-only pin is monotone and isolated to the originating explore call and
   assert.equal(mode(review), 'read-only')
   assert.equal(mode(worker), 'workspace-write')
   assert.equal(mode(parent), 'workspace-write')
-  created({ agent: explore })
+  await created({ agent: explore })
   assert.equal(explore.session.events.length, 1)
 })
 
@@ -39,11 +39,11 @@ test('continuable explore keeps its read-only scope and an unavailable native po
     persona: 'You are a Powerpack read-only exploration agent. Gather evidence and report findings.',
   })
   const created = listeners.get('agent/created')
-  created({ agent: explore })
+  await created({ agent: explore })
   assert.equal(explore.session.events.at(-1).data.mode, 'read-only')
   const get = explore.ctx.get.bind(explore.ctx)
   explore.ctx.get = name => name === 'sandboxPolicy' ? undefined : get(name)
-  assert.throws(() => created({ agent: explore }), /without sandboxPolicy/)
+  await assert.rejects(() => created({ agent: explore }), /without sandboxPolicy/)
 })
 
 test('audit compacts live and committed duplicates, bounds recent events, and omits private fields', async () => {

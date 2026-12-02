@@ -242,7 +242,7 @@ test('all eleven patches use host services and keep compaction and delegation wi
       assert.ok(!plugins.has('tool-ask-user') && !plugins.has('planning'));
       assert.equal(plugins.get('tool-goal').config.blockedAfterConsecutiveRounds, 3);
     }
-    if (['pp-build', 'pp-batch', 'pp-delegate'].includes(preset)) {
+    if (['pp-build', 'pp-delegate'].includes(preset)) {
       const delegation = plugins.get('delegation').config;
       const listRow = delegation.find(({ id }) => id === 'tool-subagent-list-agents');
       const exploreRow = delegation.find(({ id }) => id === 'tool-subagent-explore');

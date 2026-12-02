@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { listPresetTools } from '../../lib/preset-kit.js';
-import { verifyDelegation } from './delegation.mjs';
+import { verifyDelegation, verifySwarm } from './delegation.mjs';
 import { verifySideChatRpc } from './sidechat-rpc.mjs';
 
 const [installPrefix, packPath = fileURLToPath(new URL('../../', import.meta.url)), biliPath, biliMode = 'off']
@@ -32,6 +32,7 @@ const sandboxModes = {
 };
 
 const biliActive = Boolean(biliPath && biliMode === 'active');
+const fallback = process.env.POWERPACK_TEST_NATIVE_FALLBACK === '1';
 let fixture;
 let root;
 try {
@@ -75,7 +76,8 @@ try {
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2));
   // The fixture uses a loopback listener without printing its short-lived authentication token.
   const overlay = join(home, 'web.patch.yml');
-  await writeFile(overlay, '- id: web-runtime\n  config:\n    openBrowser: false\n    printUrl: false\n');
+  const fallbackOverlay = fallback ? '- id: powerpack\n  config:\n    compaction:\n      fallbackToNative: true\n' : '';
+  await writeFile(overlay, '- id: web-runtime\n  config:\n    openBrowser: false\n    printUrl: false\n' + fallbackOverlay);
   const result = await runProfile({
     environment: loadLayeredEnv('powerpack-test'),
     profile: profileName,
@@ -120,7 +122,7 @@ try {
     assert.ok(installed && !installed.broken, installed?.broken ?? preset);
     for (const moduleName of ['@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-command-compact']) {
       const component = installed.rows.find((row) => row.moduleName === moduleName);
-      assert.equal(component?.enabled, false, `${preset}: ${moduleName}`);
+      assert.equal(component?.enabled, fallback && !biliActive, `${preset}: ${moduleName}`);
     }
     const pruner = installed.rows.find((row) => row.moduleName === '@deepseek-ai/dsh-compaction-tool-result-pruner');
     assert.equal(pruner?.enabled, true, `${preset}: keep output pruning available`);
@@ -149,7 +151,7 @@ try {
       const tools = new Set(listPresetTools(runtime, agent).map(({ name }) => name));
       const ptc = runtime.modeFor ? runtime.modeFor(agent) === 'ptc'
         : runtime.getAll(agent).some(({ name }) => name === 'run_code');
-      assert.equal(ptc, preset !== 'pp-brief');
+      assert.equal(ptc, !['pp-brief', 'pp-self-audit'].includes(preset));
       const guardReason = (name) => {
         const execution = { agent, name, arguments: {} };
         return runtime.guardReason ? runtime.guardReason(execution) : runtime.checkGuards(execution)?.reason;
@@ -163,7 +165,8 @@ try {
       }
       if (['pp-review', 'pp-architect', 'pp-swarm-scout'].includes(preset)) {
         assert.equal(root.approval.effectivePolicy(agent.session), 'ask');
-        assert.match(guardReason('run_code'), /requires/);
+        assert.equal(root.sandboxPolicy.resolve({ session: agent.session }).mode, 'read-only');
+        assert.equal(guardReason('run_code'), undefined);
         root.permissionPresets.set(agent.session, 'read-only');
         assert.equal(root.permissionPresets.current(agent.session), 'read-only');
         assert.equal(root.approval.effectivePolicy(agent.session), 'ask');
@@ -178,6 +181,7 @@ try {
       if (preset === 'pp-batch') {
         assert.ok(!tools.has('ask_user_question'));
         assert.ok(!tools.has('exit_plan_mode'));
+        assert.ok(!tools.has('subagent_explore'));
       }
       if (preset === 'pp-delegate') {
         for (const name of ['subagent_explore', 'subagent_worker', 'subagent_fork']) assert.ok(tools.has(name), name);
@@ -204,6 +208,9 @@ try {
       };
       root.permissionPresets.set(agent.session, 'workspace-batch');
       assert.equal(root.permissionPresets.current(agent.session), 'workspace-batch');
+      if (['pp-review', 'pp-architect', 'pp-swarm-scout'].includes(preset)) {
+        assert.match(guardReason('run_code'), /read-only/);
+      }
       const before = await promptHash();
       root.permissionPresets.set(agent.session, 'readonly-batch');
       assert.equal(root.permissionPresets.current(agent.session), 'readonly-batch');
@@ -211,13 +218,33 @@ try {
       if (preset === 'pp-review') {
         assert.equal(guardReason('run_code'), undefined);
       }
+      if (preset === 'pp-build') {
+        await root.agentPresets.select(agent, 'pp-review');
+        assert.equal(root.sandboxPolicy.resolve({ session: agent.session }).mode, 'read-only');
+        await root.agentPresets.select(agent, 'pp-build');
+        assert.equal(root.sandboxPolicy.resolve({ session: agent.session }).mode, 'read-only');
+        root.permissionPresets.set(agent.session, 'workspace-write');
+        assert.equal(guardReason('bash'), undefined);
+      }
+      if (preset === 'pp-brief') {
+        const invoke = async line => {
+          const execution = await root.commands.execute(agent, line, [], AbortSignal.timeout(10000));
+          assert.equal(execution?.result?.kind, 'success', execution?.result?.text ?? line);
+          return execution.result.text;
+        };
+        assert.equal(JSON.parse(await invoke('/pp-status')).preset, preset);
+        await invoke('/pp-handoff');
+        assert.ok(JSON.parse(await invoke('/pp-resume')).some(entry => entry.sessionId === agent.session.id));
+        await invoke('/pp-resume 1');
+        assert.equal(await promptHash(), before);
+      }
     } finally {
       await dispose();
     }
   }
 
   const status = await root.get('powerpack').status();
-  assert.equal(status.compaction, biliActive ? 'active' : 'billion-required');
+  assert.equal(status.compaction, biliActive ? 'active' : fallback ? 'native' : 'billion-required');
   assert.equal(status.skillCount, 7);
   assert.equal(status.audit.counts.fs_guard, 1);
   assert.ok(status.audit.recent.every((event) => Object.keys(event).every(
@@ -226,6 +253,9 @@ try {
   console.log('SideChat native RPC ' + await verifySideChatRpc(root, fromHost, cwd));
   const { shell: workerShell } = await verifyDelegation(root, fromHost, cwd);
   console.log(`Explore and worker sandbox separation passed. Worker shell check ${workerShell}.`);
+
+  await verifySwarm(root, fromHost, cwd);
+  console.log('Native swarm lifecycle, artifact sharing and independent verification passed.');
 
   console.log(`DSH ${getDshRuntimeVersion()}: Web shell, all declared mounted presets, skills and permission switching with stable system prompt hashes, native edit observation, and compaction (${biliPath ? biliMode : 'absent'}) passed`);
 } finally {

@@ -9,7 +9,7 @@ when_to_use: "分级蜂群 DAG 与写范围 / scoped swarm"
 
 Choose scout for read-only exploration, lite for independent coding partitions, full for independent verification, auto for unattended engineering. Keep dependency DAGs small and avoid overlapping directory/file scopes. Reserve a task using `swarm_board.assign` before invoking the matching native delegate; the draft adapter requires a description beginning `[pp-task:<id>]` so concurrent launches bind deterministically.
 
-Writer scopes are canonical workspace paths. Use native file tools with absolute destinations. Shared manifests and lockfiles belong to the parent, and arbitrary shell execution is denied in scoped children because it cannot prove file scope. Wait for termination before releasing an active lease. A cancellation request is not termination.
+Writer scopes are canonical workspace paths. Use native file tools with absolute destinations. A leased writer uses native tool presentation to keep all file changes on the host’s scope-checked tool path. The parent begins in PTC. Planning writes switches it to native tools for the rest of that session. Let the planning program return before assigning a writer. Shared manifests and lockfiles belong to the parent, and arbitrary shell execution is denied in scoped children because it cannot prove file scope. Wait for confirmed termination before releasing an active lease. Use the bounded wait result to review each completed or idle child’s summary before assigning follow-up work. A cancellation request is not termination.
 
 Use `artifact_put`/`artifact_get` only for compact, redacted structured results. If a read-only child cannot see the scoped board, return a compact summary to its parent. Verifiers report independent evidence; do not finalize with unfinished tasks or unverified modifications.
 
@@ -25,8 +25,13 @@ await tools.swarm_board({
     { id: "parser-review", role: "verifier", dependsOn: ["parser"] },
   ],
 });
-await tools.swarm_board({ action: "assign", taskId: "parser" });
-await tools.subagent_coder({
+```
+
+After that program returns, call the native tools in sequence. These are the arguments for `swarm_board` and then `subagent_coder`.
+
+```js
+({ action: "assign", taskId: "parser" });
+({
   description: "[pp-task:parser] Handle empty input",
   prompt: "Change only src/parser. Preserve existing parsing behavior. Record exact files and test outcomes.",
 });

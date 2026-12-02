@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 function* toolCalls(calls) {
@@ -21,11 +21,24 @@ function* textReply(text) {
   yield { type: 'finish', reason: { kind: 'stop' } };
 }
 
+async function nativeTransport(root, fromHost) {
+  const legacy = typeof root.tools.presentAs === 'function';
+  const native = legacy ? undefined : await fromHost('@deepseek-ai/dsh-tool-registry-native');
+  return {
+    legacy,
+    use: (tools, agent) => {
+      if (legacy) {
+        if (tools.modeFor(agent) !== 'native') tools.presentAs('native');
+      } else if (tools.getAll(agent).some(({ name }) => name === 'run_code')) {
+        tools.setRoot(new native.NativeToolRegistry());
+      }
+    },
+  };
+}
+
 export async function verifyDelegation(root, fromHost, cwd) {
   const { createUserMessage, LlmAdapter } = await fromHost('@deepseek-ai/dsh-llm');
-  const usePresentation = typeof root.tools.presentAs === 'function';
-  const native = usePresentation ? undefined : await fromHost('@deepseek-ai/dsh-tool-registry-native');
-  const useNative = tools => usePresentation ? tools.presentAs('native') : tools.setRoot(new native.NativeToolRegistry());
+  const { legacy: usePresentation, use: useNative } = await nativeTransport(root, fromHost);
   const observations = [];
   const settled = new Map();
   const childrenDone = Promise.withResolvers();
@@ -80,7 +93,7 @@ export async function verifyDelegation(root, fromHost, cwd) {
     if (agent.session.header.parentSession !== parentId) return;
     // Select native tool transport in this standalone smoke. Shell authorization,
     // filesystem guards, delegation, and the child sandbox stay on the real runtime.
-    useNative(agent.ctx.tools);
+    useNative(agent.ctx.tools, agent);
     observations.push({
       id: agent.session.id,
       mode: root.sandboxPolicy.resolve({ session: agent.session }).mode,
@@ -101,7 +114,7 @@ export async function verifyDelegation(root, fromHost, cwd) {
       meta: { cwd, agentPreset: 'pp-delegate' },
       setup: context => root.agentPresets.mount(context, 'pp-delegate').then(() => undefined),
     });
-    useNative(handle.agent.ctx.tools);
+    useNative(handle.agent.ctx.tools, handle.agent);
     root.permissionPresets.set(handle.agent.session, 'workspace-write');
     handle.agent.followup(createUserMessage({
       content: [{ type: 'text', text: 'pp-fixture:parent' }],
@@ -152,6 +165,263 @@ export async function verifyDelegation(root, fromHost, cwd) {
     } finally {
       unlistenCreated();
       unlistenSettled();
+      unregister();
+    }
+  }
+}
+
+export async function verifySwarm(root, fromHost, cwd) {
+  const { LlmAdapter } = await fromHost('@deepseek-ai/dsh-llm');
+  const { legacy, use: useNative } = await nativeTransport(root, fromHost);
+  const runtime = root.get('ppRuntime');
+  const parentId = randomUUID();
+  const provider = `powerpack-swarm-${parentId}`;
+  const workspace = join(cwd, 'swarm');
+  const first = join(workspace, 'first.txt');
+  const second = join(workspace, 'second.txt');
+  const artifact = { first: 'first fixture output', second: 'second fixture output' };
+  const artifactKey = 'scout-contract';
+  const children = new Map();
+  const childIds = new Map();
+  const resultsByTask = new Map();
+  const settled = new Map();
+  const verifierReported = Promise.withResolvers();
+  const releaseVerifier = Promise.withResolvers();
+  const taskIds = ['scout', 'first', 'second', 'verify'];
+  const end = new Map(taskIds.map(id => [id, Promise.withResolvers()]));
+  const board = (action, args = {}) => ['swarm_board', { action, ...args }];
+  const read = file_path => ['read', { file_path }];
+  const write = (file_path, content) => ['write', { file_path, content }];
+  const getArtifact = board('artifact_get', { key: artifactKey });
+  const report = (taskId, result) => board('report', { taskId, result });
+  const transcript = json => JSON.stringify(json);
+  const hasText = (result, text) => transcript(result?.content ?? []).includes(text);
+
+  await mkdir(workspace);
+
+  class SwarmFixture extends LlmAdapter {
+    async *stream(options) {
+      const marker = options.messages.flatMap(message => message.role === 'user' ? message.content : [])
+        .findLast(block => block.type === 'text' && /^pp-swarm-fixture:\w+$/.test(block.text));
+      const task = marker?.text.split(':')[1];
+      const results = options.messages.filter(message => message.role === 'tool');
+      if (task === 'scout' && results.length === 0) {
+        yield* toolCalls([board('artifact_put', { key: artifactKey, value: artifact })]);
+        return;
+      }
+      if (task === 'first' || task === 'second') {
+        if (results.length === 0) {
+          yield* toolCalls([getArtifact]);
+          return;
+        }
+        if (hasText(results[0], artifact[task]) && !results[0].isError) {
+          if (task === 'first' && results.length === 1) {
+            yield* toolCalls([write(second, 'outside first lease')]);
+            return;
+          }
+          if ((task === 'first' && results.length === 2 && results[1].isError) ||
+              (task === 'second' && results.length === 1)) {
+            yield* toolCalls([write(task === 'first' ? first : second, artifact[task])]);
+            return;
+          }
+        }
+      }
+      if (task === 'verify') {
+        if (results.length === 0) {
+          yield* toolCalls([read(first), read(second)]);
+          return;
+        }
+        if (results.length === 2 && results.every(result => !result.isError) &&
+            hasText(results[0], artifact.first) && hasText(results[1], artifact.second)) {
+          yield* toolCalls([report('first', 'passed'), report('second', 'passed')]);
+          return;
+        }
+      }
+      if (task === 'verify' && results.length === 4) {
+        verifierReported.resolve();
+        await releaseVerifier.promise;
+      }
+      yield* textReply('Swarm fixture step complete');
+    }
+  }
+
+  const unregister = root.llm.registerAdapter([provider], new SwarmFixture());
+  const unlistenCreated = root.on('agent/created', ({ agent }) => {
+    if (agent.session.header.parentSession !== parentId) return;
+    const childId = agent.session.id;
+    const taskId = runtime.swarm.member(childId)?.taskId;
+    assert.ok(taskId && end.has(taskId), 'native child was created without its task lease');
+    if (taskId === 'first' || taskId === 'second') {
+      assert.ok(legacy
+        ? agent.ctx.tools.modeFor(agent) === 'native'
+        : !agent.ctx.tools.getAll(agent).some(({ name }) => name === 'run_code'));
+    } else {
+      useNative(agent.ctx.tools, agent);
+    }
+    assert.ok(!children.has(taskId), `duplicate child for ${taskId}`);
+    children.set(taskId, {
+      sandbox: root.sandboxPolicy.resolve({ session: agent.session }).mode,
+      approval: root.approval.effectivePolicy(agent.session),
+    });
+    childIds.set(childId, taskId);
+    resultsByTask.set(taskId, []);
+  }, { global: true });
+
+  const unlistenResult = root.on('tools/result', (exec, result) => {
+    const taskId = childIds.get(exec.agent?.session.id);
+    if (taskId) resultsByTask.get(taskId).push({ name: exec.name, args: exec.arguments, result });
+  }, { global: true });
+
+  const unlistenEnd = root.on('subagent/end', info => {
+    const taskId = childIds.get(info.id);
+    if (!taskId) return;
+    settled.set(taskId, info.stopReason);
+    end.get(taskId).resolve();
+  }, { global: true });
+
+  let handle;
+  try {
+    handle = await root.agents.create({
+      sessionId: parentId,
+      agentOptions: { provider, model: 'fixture' },
+      meta: { cwd: workspace, agentPreset: 'pp-swarm-full' },
+      setup: context => root.agentPresets.mount(context, 'pp-swarm-full').then(() => undefined),
+    });
+    const { agent } = handle;
+    const tools = agent.ctx.tools;
+    root.permissionPresets.set(agent.session, 'workspace-write');
+
+    async function call([name, args]) {
+      const id = randomUUID();
+      const signal = AbortSignal.timeout(8000);
+      return legacy
+        ? tools.execute({ name, arguments: args, callId: id, signal, agent })
+        : (await tools.execute({
+          calls: [{ type: 'tool-call', name, arguments: JSON.stringify(args), id }],
+          signal,
+          agent,
+        })).results[0].result;
+    }
+
+    async function run(callSpec) {
+      const result = await call(callSpec);
+      assert.equal(result.isError, false, `${callSpec[0]} ${transcript(callSpec[1])}: ${transcript(result.content)}`);
+      return result.value;
+    }
+
+    async function waitFor(taskId) {
+      let timer;
+      try {
+        await Promise.race([
+          end.get(taskId).promise,
+          new Promise((_resolve, reject) => {
+            timer = setTimeout(() => reject(new Error(`Native child ${taskId} did not finish`)), 8000);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
+      }
+      assert.equal(settled.get(taskId), 'completed', transcript(resultsByTask.get(taskId)));
+    }
+
+    const assign = taskId => run(board('assign', { taskId }));
+    const spawn = (taskId, role) => run([`subagent_${role}`, {
+      description: `[pp-task:${taskId}] Fixture ${role}`,
+      prompt: `pp-swarm-fixture:${taskId}`,
+      ...(legacy && { run_in_background: false }),
+    }]);
+
+    const planning = { action: 'plan', tasks: [
+      { id: 'scout', role: 'scout' },
+      { id: 'first', role: 'coder', dependsOn: ['scout'], writeScopes: [first] },
+      { id: 'second', role: 'coder', dependsOn: ['scout'], writeScopes: [second] },
+      { id: 'verify', role: 'verifier', dependsOn: ['first', 'second'] },
+    ] };
+    assert.ok(legacy ? tools.modeFor(agent) === 'ptc' : tools.getAll(agent).some(({ name }) => name === 'run_code'));
+    // Set up the board through its native-host runtime since the cloud has no PTC subprocess sandbox.
+    const endPlanningProgram = runtime.beginProgram(agent);
+    await runtime.board(agent, planning);
+    await assert.rejects(runtime.board(agent, { action: 'assign', taskId: 'first' }), /current run_code/);
+    endPlanningProgram();
+    assert.ok(legacy ? tools.modeFor(agent) === 'native' : !tools.getAll(agent).some(({ name }) => name === 'run_code'));
+
+    await assign('scout');
+    await spawn('scout', 'scout');
+    await waitFor('scout');
+    assert.deepEqual(await run(getArtifact), artifact);
+
+    await assign('first');
+    await assign('second');
+    const assigned = await run(board('status'));
+    assert.deepEqual(assigned.leases.map(lease => lease.taskId).sort(), ['first', 'second']);
+    assert.deepEqual(assigned.leases.map(lease => lease.writeScopes[0]).sort(), ['first.txt', 'second.txt']);
+
+    await Promise.all([spawn('first', 'coder'), spawn('second', 'coder')]);
+    await Promise.all([waitFor('first'), waitFor('second')]);
+    const attempt = resultsByTask.get('first').find(({ name, args }) => name === 'write' && args.file_path === second);
+    assert.equal(attempt?.result.isError, true, 'the first coder wrote outside its lease');
+    assert.match(transcript(attempt.result.content), /write outside active lease/);
+    assert.equal(await readFile(first, 'utf8'), artifact.first);
+    assert.equal(await readFile(second, 'utf8'), artifact.second);
+
+    const premature = await call(board('finalize'));
+    assert.equal(premature.isError, true, 'the board finalized without an independent verifier');
+    await assign('verify');
+    const verifier = spawn('verify', 'verifier');
+    // Claim and runtime reports must be present while the child's next model reply is held.
+    let barrierTimer;
+    try {
+      await Promise.race([
+        verifierReported.promise,
+        verifier.then(() => verifierReported.promise),
+        new Promise((_, reject) => {
+          barrierTimer = setTimeout(() => reject(new Error('Verifier did not report both outcomes')), 7000);
+        }),
+      ]);
+      const pending = await run(board('status'));
+      assert.equal(pending.leases.length, 1);
+      assert.equal(pending.leases[0].taskId, 'verify');
+      assert.ok(pending.tasks.filter(task => task.role === 'coder').every(task => task.verified === false));
+      const rejected = await call(board('finalize'));
+      assert.equal(rejected.isError, true);
+      assert.match(transcript(rejected.content), /incomplete swarm|unverified swarm tasks/);
+    } finally {
+      clearTimeout(barrierTimer);
+      releaseVerifier.resolve();
+      await verifier;
+    }
+    await waitFor('verify');
+
+    assert.equal(resultsByTask.get('verify').filter(({ name, args, result }) =>
+      name === 'swarm_board' && args.action === 'report' && !result.isError).length, 2);
+    assert.deepEqual(Object.fromEntries([...children]), {
+      scout: { sandbox: 'read-only', approval: 'never' },
+      first: { sandbox: 'workspace-write', approval: 'never' },
+      second: { sandbox: 'workspace-write', approval: 'never' },
+      verify: { sandbox: 'read-only', approval: 'never' },
+    });
+    const done = await run(board('status'));
+    assert.deepEqual(done.leases, []);
+    assert.ok(done.tasks.every(task => task.status === 'completed'));
+    assert.ok(done.tasks.filter(task => task.role === 'coder').every(task => task.verified));
+    assert.deepEqual(await run(board('finalize')), done);
+    await run(board('plan', { tasks: [
+      { id: 'overlap-a', role: 'coder', writeScopes: [first] },
+      { id: 'overlap-b', role: 'coder', writeScopes: [first] },
+    ] }));
+    await assign('overlap-a');
+    const rejectedOverlap = await call(board('assign', { taskId: 'overlap-b' }));
+    assert.equal(rejectedOverlap.isError, true);
+    assert.match(transcript(rejectedOverlap.content), /scope_conflict/);
+    await run(board('release', { taskId: 'overlap-a' }));
+    console.log('Independent review: provisional verifier receipts, pre-end finalization denial, and native overlap assignment rejection passed.');
+  } finally {
+    try {
+      await handle?.dispose();
+    } finally {
+      unlistenEnd();
+      unlistenResult();
+      unlistenCreated();
       unregister();
     }
   }

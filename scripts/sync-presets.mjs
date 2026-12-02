@@ -93,7 +93,7 @@ ${roles.map(role=>['explore','scout','verifier'].includes(role)?readonlyDelegate
 export const definitions=[
   {id:'build',name:'日常主力编码',description:'PTC 编码、验证和只读探索',roles:['explore'],planning:true,goal:true,todo:true,web:true,ask:true,recall:true,ops:true},
   {id:'review',name:'只读审计与调研',description:'严格只读审查与调研',readonly:true,web:true,ask:true,childBoard:true},
-  {id:'batch',name:'无人值守批处理',description:'Goal 驱动的开发和验证循环',roles:['explore'],goal:true,todo:true,web:true,batch:true,recall:true},
+  {id:'batch',name:'无人值守批处理',description:'Goal 驱动的开发和验证循环',goal:true,todo:true,web:true,batch:true,recall:true},
   {id:'delegate',name:'旧版双轨委派',description:'兼容 v0.1 委派；新工作请使用 pp-swarm-lite',roles:['explore','worker','fork'],planning:true,goal:true,todo:true,web:true,ask:true,ops:true,legacy:true},
   {id:'brief',name:'极简高缓存',description:'保留常用开发与上下文工具',brief:true},
   {id:'architect',name:'只读架构师',description:'架构勘察和 RFC',readonly:true,web:true,ask:true,planning:true,roles:['scout']},

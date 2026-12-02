@@ -1,5 +1,6 @@
 // Optional real Web UI acceptance. Install DSH and Playwright outside the checkout.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -20,6 +21,10 @@ process.env.DSH_TELEMETRY_DISABLED = "1";
 let root;
 let browser;
 let token;
+let main;
+let unregister;
+const mainId = randomUUID();
+const reply = "Browser fixture verified the independent reply.";
 try {
   const { initializeProfileFromDefault, runProfile } =
     await import(pathToFileURL(fromDsh.resolve("@deepseek-ai/dsh/profile-boot")).href);
@@ -50,6 +55,31 @@ try {
     patchFiles: [overlay],
     args: ["--host", "127.0.0.1", "--port", "0", "--no-open"],
   }));
+
+  if (typeof root.connection.createPeer === "function") {
+    const { LlmAdapter } = await import(pathToFileURL(fromDsh.resolve("@deepseek-ai/dsh-llm")).href);
+    const provider = "powerpack-browser-fixture";
+    class Fixture extends LlmAdapter {
+      async *stream() {
+        yield { type: "block-start", index: 0, blockType: "text" };
+        yield { type: "text-delta", index: 0, text: reply };
+        yield { type: "block-end", index: 0, block: { type: "text", text: reply } };
+        yield { type: "finish", reason: { kind: "stop" } };
+      }
+    }
+    unregister = root.llm.registerAdapter([provider], new Fixture());
+    const cwd = join(home, "project");
+    await mkdir(cwd);
+    main = await root.agents.create({
+      sessionId: mainId,
+      meta: { cwd, agentPreset: "pp-build" },
+      agentOptions: { provider, model: "fixture" },
+      setup: ctx => root.agentPresets.mount(ctx, "pp-build").then(() => undefined),
+    });
+    const audit = root.get("ppRuntime").audit;
+    audit.record(mainId, "scope_conflict", "edit");
+    audit.record(mainId, "audit_gate", "update_goal");
+  }
 
   const baseUrl = `http://127.0.0.1:${root.webServer.port}`;
   const entryUrls = [];
@@ -106,14 +136,26 @@ try {
   const panel = page.locator('[data-plugin-item-detail="powerpack"]');
   await panel.getByText(/Permission and sandbox audit|权限与沙箱审计/).waitFor();
   for (const id of ["pp-build", "pp-review", "pp-batch", "pp-delegate", "pp-brief"]) {
-    assert.equal(await panel.getByText(id, { exact: true }).count(), 1, id);
+    assert.equal(await panel.locator('dl').getByText(id, { exact: true }).count(), 1, id);
   }
 
-  if (typeof root.connection.createPeer === "function") {
+  if (main) {
+    const policyAudit = panel.getByRole("heading", { name: "Powerpack policy audit" }).locator("..");
+    const filter = policyAudit.getByRole("combobox", { name: "Powerpack policy audit" });
+    await filter.selectOption("scope_conflict");
+    await policyAudit.getByRole("listitem").filter({ hasText: "edit" }).waitFor();
+    assert.equal(await policyAudit.getByRole("listitem").count(), 1);
+    const initialEvents = main.agent.session.ownEvents().length;
     const launcher = panel.getByRole("button", { name: /^(SideChat|伴生聊天)$/i });
     await launcher.click();
     const drawer = page.getByRole("dialog", { name: /^(SideChat|伴生聊天)$/i });
     await drawer.waitFor();
+    await drawer.getByRole("button", { name: /^(Current progress|当前进度)$/ }).click();
+    await drawer.getByRole("log").getByText(reply).waitFor();
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await drawer.getByRole("button", { name: /Copy as instruction|复制为给主会话/ }).click();
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /independent reply/);
+    assert.equal(main.agent.session.ownEvents().length, initialEvents);
     await drawer.getByRole("button", { name: /^(Close|关闭)$/ }).click();
     await drawer.waitFor({ state: "hidden" });
   }
@@ -170,6 +212,8 @@ try {
 } finally {
   try {
     await browser?.close();
+    await main?.dispose();
+    unregister?.();
     await root?.fiber.dispose();
   } finally {
     await rm(home, { recursive: true, force: true });
