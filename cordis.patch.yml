@@ -1,0 +1,44 @@
+- insert:
+    - id: powerpack
+      name: '@local/dsh-powerpack'
+      config:
+        pinExploreSubagentReadonly: true
+        auditRingSize: 200
+
+    - id: powerpack-skills
+      name: '@deepseek-ai/dsh-skill-filesystem'
+      config:
+        providerName: powerpack-bundled
+        includeDefaultRoots: false
+        watch: false
+        bundledSkillDir: !!js >-
+          process.getBuiltinModule('node:path').join(
+            process.getBuiltinModule('node:path').dirname(
+              process.getBuiltinModule('node:module').createRequire(baseUrl).resolve('@local/dsh-powerpack/package.json')
+            ),
+            'skills'
+          )
+
+- id: permission
+  name: '@deepseek-ai/dsh-permission-presets'
+  config:
+    presets:
+      read-only:
+        sandbox: read-only
+        approval: ask
+      workspace-write:
+        sandbox: workspace-write
+        approval: ask
+      danger-full-access:
+        sandbox: danger-full-access
+        approval: never
+      readonly-batch:
+        sandbox: read-only
+        approval: never
+        name: 只读批处理 (Read-Only)
+        description: 在只读沙箱中运行，自动拒绝需要审批的操作。
+      workspace-batch:
+        sandbox: workspace-write
+        approval: never
+        name: 工作区批处理 (Workspace)
+        description: 允许写入当前工作区及宿主允许的临时目录，自动拒绝需要审批的操作。

@@ -1,0 +1,68 @@
+{
+  "name": "@local/dsh-powerpack",
+  "version": "0.1.0",
+  "description": "Lightweight, cache-friendly capability and preset pack for DeepSeek Harness",
+  "type": "module",
+  "icon": "./icon.svg",
+  "main": "./lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./preset-kit": "./lib/preset-kit.js",
+    "./client": "./lib/client.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./presets/*.patch.yml": "./presets/*.patch.yml",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": [
+        "./cordis.patch.yml",
+        "./fs-observation.patch.yml",
+        "./presets/pp-build.patch.yml",
+        "./presets/pp-review.patch.yml",
+        "./presets/pp-batch.patch.yml",
+        "./presets/pp-delegate.patch.yml",
+        "./presets/pp-brief.patch.yml"
+      ]
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-api-remotes",
+        "@deepseek-ai/dsh-client-connection",
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-plugin-manager"
+      ],
+      "platform": "web"
+    }
+  },
+  "scripts": {
+    "build": "echo 'no build needed'",
+    "test": "node --test test/*.test.mjs",
+    "test:host": "node test/integration/dsh-profile.mjs"
+  },
+  "dependencies": {},
+  "peerDependencies": {
+    "@deepseek-ai/cordis": ">=4.0.0",
+    "@deepseek-ai/dsh": ">=0.2.0-rc.2 <0.3.0",
+    "@deepseek-ai/schemastery": ">=3.18.0"
+  },
+  "devDependencies": {
+    "@cyberlangke/tokkit-deepseek": "1.11.0",
+    "yaml": "2.8.3"
+  },
+  "files": [
+    "lib/",
+    "locale/",
+    "presets/",
+    "skills/",
+    "cordis.patch.yml",
+    "fs-observation.patch.yml",
+    "icon.svg",
+    "README.md",
+    "README.i18n.yaml",
+    "LICENSE"
+  ],
+  "license": "MIT"
+}

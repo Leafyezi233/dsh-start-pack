@@ -1,0 +1,226 @@
+// Run against a separately installed DSH CLI. This test creates a disposable Web profile.
+import assert from 'node:assert/strict';
+import { createHash, randomUUID } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { listPresetTools } from '../../lib/preset-kit.js';
+import { verifyDelegation } from './delegation.mjs';
+
+const [installPrefix, packPath = fileURLToPath(new URL('../../', import.meta.url)), biliPath, biliMode = 'off']
+  = process.argv.slice(2);
+assert.ok(installPrefix, 'Pass the directory containing the standalone DSH npm installation');
+assert.ok(['off', 'active'].includes(biliMode), 'Pass off or active as the billion-context mode');
+const hostRequire = createRequire(join(resolve(installPrefix), 'package.json'));
+const fromHost = (name) => import(pathToFileURL(hostRequire.resolve(name)).href);
+const home = await mkdtemp(join(tmpdir(), 'dsh-powerpack-test-'));
+process.env.DSH_HOME = join(home, 'dsh');
+process.env.DSH_TELEMETRY_DISABLED = '1';
+const profileName = 'powerpack-test';
+const profileDir = join(process.env.DSH_HOME, 'profiles', profileName);
+const presets = ['pp-build', 'pp-review', 'pp-batch', 'pp-delegate', 'pp-brief'];
+const sandboxModes = {
+  'read-only': ['read-only', 'ask'],
+  'workspace-write': ['workspace-write', 'ask'],
+  'danger-full-access': ['danger-full-access', 'never'],
+  'readonly-batch': ['read-only', 'never'],
+  'workspace-batch': ['workspace-write', 'never'],
+};
+
+const biliActive = Boolean(biliPath && biliMode === 'active');
+let fixture;
+let root;
+try {
+  if (biliPath) {
+    process.env.XDG_DATA_HOME = join(home, 'data');
+    process.env.XDG_CONFIG_HOME = join(home, 'config');
+    process.env.XDG_CACHE_HOME = join(home, 'cache');
+    process.env.XDG_STATE_HOME = join(home, 'state');
+    process.env.BILLION_CONTEXT_PLUGIN = biliActive ? '1' : '0';
+    if (biliActive) {
+      // The real Bili plugin registers its gate. Its upstream manifest probe stays local.
+      fixture = createServer((request, response) => {
+        if (request.url === '/__bili/plugin/manifest') {
+          response.writeHead(200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify({ version: '0.1.216' }));
+        } else {
+          response.writeHead(404).end();
+        }
+      });
+      await new Promise((resolve, reject) => {
+        fixture.on('error', reject);
+        fixture.listen(0, '127.0.0.1', resolve);
+      });
+      process.env.BILLION_CONTEXT_ATTACH = `http://127.0.0.1:${fixture.address().port}`;
+    }
+  }
+  const { initializeProfileFromDefault, runProfile } = await fromHost('@deepseek-ai/dsh/profile-boot');
+  const { getDshRuntimeVersion, loadLayeredEnv } = await fromHost('@deepseek-ai/dsh-app-boot');
+  const { assembleContextFor } = await fromHost('@deepseek-ai/dsh-agent');
+  const { renderPrompt } = await fromHost('@deepseek-ai/dsh-system-prompt');
+  initializeProfileFromDefault(profileName, 'web');
+  const manifestPath = join(profileDir, 'package.json');
+  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+  for (const [name, location] of [['@local/dsh-powerpack', packPath], ...(biliPath ? [['billion-context', biliPath]] : [])]) {
+    const destination = join(profileDir, 'node_modules', name);
+    await mkdir(dirname(destination), { recursive: true });
+    await symlink(resolve(location), destination, 'junction');
+    manifest.dsh.profile.bundles.push(name);
+    manifest.dependencies[name] = `link:${resolve(location)}`;
+  }
+  await writeFile(manifestPath, JSON.stringify(manifest, null, 2));
+  // The fixture uses a loopback listener without printing its short-lived authentication token.
+  const overlay = join(home, 'web.patch.yml');
+  await writeFile(overlay, '- id: web-runtime\n  config:\n    openBrowser: false\n    printUrl: false\n');
+  const result = await runProfile({
+    environment: loadLayeredEnv('powerpack-test'),
+    profile: profileName,
+    patchFiles: [overlay],
+    args: ['--host', '127.0.0.1', '--port', '0', '--no-open'],
+  });
+  root = result.ctx;
+
+  if (!root.get('ppCompactionGate')) {
+    // Imports that fail before creating a fiber are summarized by the loader.
+    await import(pathToFileURL(join(resolve(packPath), 'lib', 'index.js')).href);
+    assert.fail('native loader did not publish the Powerpack gate');
+  }
+  const localUrl = `http://127.0.0.1:${root.webServer.port}/`;
+  let webUrl;
+  if (typeof root.connection?.authenticatedUrl === 'function') {
+    webUrl = root.connection.authenticatedUrl(localUrl);
+  } else {
+    // Newer DSH publishes the host's sign-in URL via its entry URL event.
+    const entries = [];
+    root.emit(root.webServer, 'webserver/entry-url', localUrl, entries);
+    webUrl = entries.find(({ open }) => open)?.url;
+  }
+  assert.ok(webUrl, 'DSH did not provide an authenticated entry URL');
+  const web = await fetch(webUrl, { signal: AbortSignal.timeout(5000), redirect: 'manual' });
+  const cookie = web.headers.get('set-cookie')?.split(';', 1)[0];
+  assert.ok(cookie, 'web authentication did not issue a cookie');
+  const shell = await fetch(new URL('/', webUrl), {
+    signal: AbortSignal.timeout(5000),
+    headers: { cookie },
+  });
+  assert.equal(shell.status, 200);
+  assert.match(await shell.text(), /__DSH_BOOT__/);
+  for (const [id, [sandbox, approval]] of Object.entries(sandboxModes)) {
+    const options = root.permissionPresets.resolve(id);
+    assert.deepEqual([options.sandbox, options.approval], [sandbox, approval], id);
+  }
+
+  const inventory = await root.agentPresets.compositionInventory();
+  for (const preset of presets) {
+    const installed = inventory.find(({ id }) => id === preset);
+    assert.ok(installed && !installed.broken, installed?.broken ?? preset);
+    for (const moduleName of ['@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-command-compact']) {
+      const component = installed.rows.find((row) => row.moduleName === moduleName);
+      assert.equal(component?.enabled, !biliActive, `${preset}: ${moduleName}`);
+    }
+    const pruner = installed.rows.find((row) => row.moduleName === '@deepseek-ai/dsh-compaction-tool-result-pruner');
+    assert.equal(pruner?.enabled, true, `${preset}: keep output pruning available`);
+  }
+
+  const cwd = join(home, 'project');
+  await mkdir(cwd);
+  const editFixture = join(cwd, 'file.txt');
+  await writeFile(editFixture, 'first value');
+  const bundled = (await root.skills.list({ cwd })).filter(({ provider }) => provider === 'powerpack-bundled');
+  assert.equal(bundled.length, 12);
+  const skill = await root.skills.get('dsh-bundle-packaging', { cwd });
+  assert.equal(skill?.name, 'dsh-bundle-packaging');
+
+  for (const preset of presets) {
+    const row = await root.agentPresets.resolve(preset);
+    assert.ok(!row.broken, row.broken);
+    const { agent, dispose } = await root.agents.create({
+      sessionId: randomUUID(),
+      meta: { cwd, agentPreset: preset },
+      agentOptions: { provider: 'deepseek', model: 'deepseek-chat' },
+      setup: (ctx) => root.agentPresets.mount(ctx, preset).then(() => undefined),
+    });
+    try {
+      const runtime = agent.ctx.tools;
+      const tools = new Set(listPresetTools(runtime, agent).map(({ name }) => name));
+      const ptc = runtime.modeFor ? runtime.modeFor(agent) === 'ptc'
+        : runtime.getAll(agent).some(({ name }) => name === 'run_code');
+      assert.equal(ptc, preset !== 'pp-brief');
+      const guardReason = (name) => {
+        const execution = { agent, name, arguments: {} };
+        return runtime.guardReason ? runtime.guardReason(execution) : runtime.checkGuards(execution)?.reason;
+      };
+      assert.ok(tools.has('read'), `${preset} is missing its read tool`);
+      for (const name of tools) {
+        assert.ok(!name.startsWith('team_'), `${preset} exposes legacy team tool ${name}`);
+      }
+      if (preset === 'pp-review') {
+        for (const name of ['write', 'edit', 'bash', 'pwsh', 'subagent_explore', 'subagent_worker']) {
+          assert.ok(!tools.has(name), `review exposes ${name}`);
+          assert.match(guardReason(name), /readonly-guard/);
+        }
+        assert.match(guardReason('run_code'), /requires/);
+      }
+      if (preset === 'pp-batch') {
+        assert.ok(!tools.has('ask_user_question'));
+        assert.ok(!tools.has('exit_plan_mode'));
+      }
+      if (preset === 'pp-delegate') {
+        for (const name of ['subagent_explore', 'subagent_worker', 'subagent_fork']) assert.ok(tools.has(name), name);
+      }
+      if (preset === 'pp-brief') {
+        assert.ok(!tools.has('ask_user_question'));
+        assert.ok(![...tools].some((name) => name.startsWith('comfyui_')));
+        const callId = randomUUID();
+        const args = { file_path: editFixture, old_string: 'first', new_string: 'new' };
+        const signal = AbortSignal.timeout(5000);
+        const result = runtime.guardReason
+          ? await runtime.execute({ name: 'edit', arguments: args, callId, signal, agent })
+          : (await runtime.execute({
+            calls: [{ type: 'tool-call', name: 'edit', arguments: JSON.stringify(args), id: callId }],
+            signal,
+            agent,
+          })).results[0].result;
+        assert.equal(result.error?.info?.code, 'FS_NOT_OBSERVED', JSON.stringify(result.error));
+        assert.equal(await readFile(editFixture, 'utf8'), 'first value');
+      }
+      const promptHash = async () => {
+        const assembly = await agent.ctx.systemPrompt.assemble(assembleContextFor(agent, AbortSignal.timeout(5000)));
+        return createHash('sha256').update(renderPrompt(assembly)).digest('hex');
+      };
+      root.permissionPresets.set(agent.session, 'workspace-batch');
+      assert.equal(root.permissionPresets.current(agent.session), 'workspace-batch');
+      const before = await promptHash();
+      root.permissionPresets.set(agent.session, 'readonly-batch');
+      assert.equal(root.permissionPresets.current(agent.session), 'readonly-batch');
+      assert.equal(await promptHash(), before, `${preset}: permission switch changed the system prompt`);
+      if (preset === 'pp-review') {
+        assert.equal(guardReason('run_code'), undefined);
+      }
+    } finally {
+      await dispose();
+    }
+  }
+
+  const status = await root.get('powerpack').status();
+  assert.equal(status.compaction, biliActive ? 'active' : 'native');
+  assert.equal(status.skillCount, 12);
+  assert.equal(status.audit.counts.fs_guard, 1);
+  assert.ok(status.audit.recent.every((event) => Object.keys(event).every(
+    (key) => ['type', 'timestamp', 'tool'].includes(key),
+  )), 'audit exposes more than the event category, timestamp and tool');
+  const { shell: workerShell } = await verifyDelegation(root, fromHost, cwd);
+  console.log(`Explore and worker sandbox separation passed. Worker shell check ${workerShell}.`);
+
+  console.log(`DSH ${getDshRuntimeVersion()}: Web shell, five mounted presets, skills and permission switching with stable system prompt hashes, native edit observation, and compaction (${biliPath ? biliMode : 'absent'}) passed`);
+} finally {
+  try {
+    await root?.fiber.dispose();
+  } finally {
+    if (fixture) await new Promise((resolve) => fixture.close(resolve));
+    await rm(home, { recursive: true, force: true });
+  }
+}

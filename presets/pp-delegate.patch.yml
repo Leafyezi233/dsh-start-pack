@@ -1,0 +1,142 @@
+- insert:
+    - id: preset-pp-delegate
+      name: '@deepseek-ai/dsh-agent-preset'
+      inject: [ppCompactionGate]
+      config:
+        id: pp-delegate
+        name: 编排与双轨委派
+        description: 并行只读探索与分区编码验证
+        order: 23
+        plugins:
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+              instructionFileCandidates: [AGENTS.md, CLAUDE.md, MEMORY.md]
+              localInstructionFileCandidates: [AGENTS.local.md, CLAUDE.local.md, MEMORY.local.md]
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+            config:
+              blockedAfterConsecutiveRounds: 3
+          - id: planning
+            name: 'cordis:group'
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: >-
+                    Stay in plan mode. Inspect the workspace without editing it.
+                    Submit a complete plan with exit_plan_mode and wait for approval.
+          - id: compaction
+            name: 'cordis:group'
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024
+          - id: delegation
+            name: 'cordis:group'
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+              - id: tool-subagent-list-agents
+                name: '@deepseek-ai/dsh-tool-subagent-control/list-agents'
+                disabled: !!js >-
+                  (() => {
+                    const requireHost = process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext')?.installAnchor ?? baseUrl);
+                    try {
+                      requireHost.resolve('@deepseek-ai/dsh-tool-subagent-control/list-agents');
+                      return false;
+                    } catch (error) {
+                      if (error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED' || error.code === 'MODULE_NOT_FOUND') return true;
+                      throw error;
+                    }
+                  })()
+              - id: tool-subagent-explore
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config: !!js >-
+                  (() => {
+                    const requireHost = process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext')?.installAnchor ?? baseUrl);
+                    const config = { provider: 'spawn', toolName: 'subagent_explore' };
+                    const { Config } = requireHost('@deepseek-ai/dsh-tool-subagent');
+                    if (Object.hasOwn(Config.dict, 'agentPreset')) return { ...config, agentPreset: 'pp-review' };
+                    return {
+                      ...config,
+                      backgroundMode: 'continuable',
+                      persona: 'You are a Powerpack read-only exploration agent. Gather evidence and report findings.',
+                      toolFilter: { allow: ['read', 'glob', 'grep', 'skill', 'send_message'] }
+                    };
+                  })()
+              - id: tool-subagent-worker
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent_worker
+                  backgroundMode: continuable
+              - id: tool-subagent-fork
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: fork
+                  toolName: subagent_fork
+                  backgroundMode: continuable
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: tool-presentation
+            name: '@deepseek-ai/dsh-agent-tool-presentation'
+            config:
+              mode: ptc
+          - id: powerpack-preset-kit
+            name: '@local/dsh-powerpack/preset-kit'
+            config:
+              preset: pp-delegate
+              section: >-
+                你是使用 {{model}} 的编排代理，负责架构、集成和最终验收。用 subagent_explore 并行勘察，用 subagent_worker 分派互不重叠的写入范围。同目标用 send_message 续接，仅在需要历史时 fork。
+              catalogFilter:
+                denyPrefixes: [team_, spawn_teammate, wait_agent]

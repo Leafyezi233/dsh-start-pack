@@ -1,0 +1,5 @@
+# DSH 0.2.3 disables this existing host row by default. Powerpack keeps the
+# native read-before-edit and stale-version checks enabled for its workflows.
+# A deployment's own profile overlay can still override the host setting.
+- id: fs-observation-policy
+  disabled: false
