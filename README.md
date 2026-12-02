@@ -11,7 +11,7 @@ A zero-build, zero-third-party-runtime-dependency capability pack for DeepSeek H
 | `pp-build` | PTC | workspace-write | Daily development and read-only exploration |
 | `pp-review` | PTC | read-only / readonly-batch | Strict read-only review |
 | `pp-architect` | PTC | read-only | Architecture exploration and planning |
-| `pp-self-audit` | PTC | workspace-write | Revision-bound verification |
+| `pp-self-audit` | Native for strict coding | workspace-write | Revision-bound verification |
 | `pp-batch` | PTC | workspace-batch | Unattended Goal-driven work |
 | `pp-brief` | native | workspace-write | Minimal catalog and stable context |
 | `pp-swarm-scout` | PTC | readonly-batch | Up to six scouts |
@@ -19,11 +19,20 @@ A zero-build, zero-third-party-runtime-dependency capability pack for DeepSeek H
 | `pp-swarm-full` | PTC | workspace-write | Up to four scouts, three coders and two verifiers |
 | `pp-swarm-auto` | PTC | workspace-batch | Full swarm with unattended Goal loop |
 
-`pp-delegate` remains a v0.1 compatibility preset; prefer `pp-swarm-lite`. The numeric configuration ceilings further limit the per-preset quotas. In PTC, use `run_code` for bounded parallel reads and compact evidence, not raw log dumps.
+`pp-delegate` remains a v0.1 compatibility preset; prefer `pp-swarm-lite`. The numeric configuration ceilings further limit the per-preset quotas. A swarm coordinator starts in PTC mode. Planning writer tasks selects native tools for the rest of that session so workspace writes can be checked against active leases. After planning from PTC, let that program finish before assigning writers. Strict self-audit uses native tools when the session can write and accepts only non-escalating read-only program transport. In PTC, use `run_code` for bounded parallel reads and compact evidence, not raw log dumps.
 
 ## Install / develop
 
-Use an authorized checkout, Node.js 24, and a DSH 0.2.x profile with its required host packages. Register/link this package through the deployment's native DSH bundle installer, including its declared patches. Do not add a local filesystem provider or bypass native sandbox configuration. The baseline packaging workflow uses `npm pack` to inspect the installable bundle.
+Use Node.js 24 with the DSH 0.2.x CLI and `pnpm` on PATH. From the repository root, link the bundle into a Web profile and start DSH.
+
+```sh
+dsh plugin --profile web add "link:$PWD"
+dsh --profile web --no-open
+```
+
+Open the URL printed by DSH. In **Plugins**, open Powerpack to check the active compaction mode and bundled skill count. Start a new session to choose a `pp-*` preset. For an isolated evaluation, set `DSH_HOME` to a fresh directory before running both commands.
+
+### Development checks
 
 ```sh
 npm ci --legacy-peer-deps
@@ -44,10 +53,12 @@ The default 200,000-token budget warns at 75% and checkpoints at 82%. The plugin
 ## Swarms and verification
 
 1. `swarm_board.plan` records a DAG with role, dependencies, and nonoverlapping write scopes.
-2. `swarm_board.assign` reserves a task; spawn with `[pp-task:<id>]` at the start of the description. The runtime atomically claims and binds the reservation.
-3. Scouts share compact artifacts via `artifact_put` / `artifact_get`. Coders edit using native scoped file tools and can run test or type-check commands through the board’s `verify` action. `subagent_ops.wait` is a bounded barrier; `inspect`, `cancel`, `broadcast` are ownership checked.
-4. A verifier depends on the corresponding completed coder task and reports `passed` or `changes_requested`. Pass is provisional until native successful termination, and a subsequent overlapping write invalidates evidence.
+2. `swarm_board.assign` reserves a task and returns `spawnPrefix`. Include it anywhere in the delegate's description or, if the description has no tag, on the prompt's first nonblank line. The runtime rejects conflicting tags and atomically claims and binds the reservation.
+3. Scouts share compact artifacts via `artifact_put` / `artifact_get`. Coders use native tool presentation so the host can check each edit against its lease and can run test or type-check commands through the board’s `verify` action. `subagent_ops.wait` is a bounded barrier; `inspect`, `cancel`, `broadcast` are ownership checked.
+4. A swarm verifier depends on the completed coder task. Swarm and `pp-self-audit` verifiers can run `swarm_board.verify` under the host's read-only shell policy. Report `passed` or `changes_requested` separately on the dependency or `parent-verification`. A pass is provisional until the verifier exits successfully, and a later overlapping write invalidates evidence.
 5. Strict `finalize` / Goal completion requires completed, verified tasks. In self-audit presets, a native Stop hook steers at most three continuations and leaves an explicit blocked status if verification is missing. It cannot retract already-streamed text or guarantee the host will suppress an unverified final reply.
+
+The writable delegation presets hide parent-only planning, Goal, user-question, recall and delegation tools from child catalogs. Guard denials identify the lease and allowed paths, task IDs awaiting assignment or the dirty files and tasks awaiting verification.
 
 Task, artifact and lease snapshots use a native session-log projection when supported, with an atomic outside-workspace journal fallback. Replayed write leases are quarantined: no recovered lease grants write authority. Do not force-release an orphaned writer without confirmed native termination. A new clean session plus the project handoff is the conservative recovery path if ownership cannot be proved.
 
@@ -57,18 +68,19 @@ To override the host-wide native read-before-edit policy, configure the `fs-obse
 
 ## SideChat and settings
 
-Open SideChat from the plugin page or global launcher. Choose an active main session, ask about progress/errors/risk, and optionally copy the advisor's reply for manual use. It creates a separate read-only agent, requires authenticated owner RPC and native `approval: never`, mirrors compact progress and live text, and never writes main-session messages or modifies the main prompt. Hosts without native owner principals leave SideChat unavailable. Closing disposes the companion; idle companions expire after 15 minutes.
+Open SideChat from the plugin page or global launcher. Choose an active main session, ask about progress, errors or risks, or use **Draft steer prompt** to prepare a short correction. Copy the reply to paste it manually into the main session. Press Escape to close the drawer. It creates a separate read-only agent, requires authenticated owner RPC and native `approval: never`, mirrors compact progress and live text, and never writes main-session messages or modifies the main prompt. Hosts without native owner principals leave SideChat unavailable. Closing disposes the companion. Idle companions expire after 15 minutes. Reopen SideChat after changing the main session’s model or provider.
 
-Settings are grouped by compression, features, guardrails and swarm quotas. Native restrictions are refreshed at safe request boundaries for already-mounted tools. Enabling a plugin that was omitted at initial composition requires a new session or supported native recompose. Memory/project instructions are composition-time filters; permission switches do not intentionally rewrite static Powerpack contract text.
+The plugin page keeps the core controls visible and groups compression, features, guardrails and swarm quotas under Advanced settings. The preset guide shows four common presets and seven specialized options. The audit card filters policy and native permission events by category. Native restrictions are refreshed at safe request boundaries for already-mounted tools. Enabling a plugin that was omitted at initial composition requires a new session or supported native recompose. Memory/project instructions are composition-time filters; permission switches do not intentionally rewrite static Powerpack contract text.
 
 ## 中文说明
 
-Powerpack 面向 DSH 0.2.x、Node.js 24，提供十档工作预设（外加旧版 `pp-delegate` 兼容入口）、200K 上下文水位、分级护栏、蜂群任务板和只读 SideChat。除 `pp-brief` 外均使用 PTC；运行时不引入第三方依赖，也不替代宿主文件系统或沙箱。
+Powerpack 面向 DSH 0.2.x、Node.js 24，提供十档工作预设（外加旧版 `pp-delegate` 兼容入口）、200K 上下文水位、分级护栏、蜂群任务板和只读 SideChat。大多数预设默认使用 PTC；严格自审核编码、签发写租约的主控及编码子代理使用原生工具呈现。运行时不引入第三方依赖，也不替代宿主文件系统或沙箱。
 
+- 安装前确认 `dsh` 与 `pnpm` 在 PATH 中。进入仓库根目录后执行上方两条命令，在 Web 的插件页确认 Powerpack 已加载，再在新会话选择预设。
 - 默认优先 `billion-context`：150K 预警、164K 自动检查点，原生兜底需明确开启。工具缺失时面板显示，不能把未知遥测当成真实数值。
-- 蜂群先登记 DAG，再签发互斥写范围。核验报告等待正常退出才确认；重叠修改会使核验失效。日志恢复后的租约默认隔离，只有宿主确认终止后才可安全回收。
+- 蜂群先登记 DAG，再签发互斥写范围。派发时用 `assign` 返回的 `spawnPrefix` 绑定任务。独立核验员可通过 `swarm_board.verify` 在宿主只读沙箱中执行检查，再单独提交报告。核验报告在正常退出后确认，重叠修改会使其失效。日志恢复后的租约默认隔离，只有宿主确认终止后才可安全回收。
 - `/pp-handoff` 和 `/pp-resume` 跨会话交接，`session_recall` 按需查看；检查点仅提取限量、脱敏的事实与显式决策，不写入静态提示词，也不保存完整对话。
-- SideChat 为独立只读伴生会话，只接受已认证 owner，关闭时释放，15 分钟空闲回收；不向主会话自动发送任何内容。
+- SideChat 为独立只读伴生会话，只接受已认证 owner，支持提炼纠偏指令和复制确认，按 Escape 关闭并释放会话。回复由用户手动粘贴，伴生会话空闲 15 分钟后回收。
 - 设置页支持预算、比例、并发上限、护栏档位与功能开关。已挂载工具在请求边界动态裁剪；未挂载模块的重新开启需新会话或宿主原生装配。
 
 本版本仍为开发预览。云端的宿主和浏览器检查使用临时 profile 及脚本化模型。Windows 桌面权限、支持原生 Shell 沙箱的环境和真实模型缓存指标仍需实机验证。

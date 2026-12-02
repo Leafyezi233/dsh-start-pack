@@ -19,6 +19,8 @@ function loadClient() {
   });
   const modules = {
     react: {
+      useEffect: () => {},
+      useRef: (current) => ({ current }),
       useState: (value) => [value, () => {}],
       useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
     },
@@ -60,8 +62,8 @@ function mountClient(loaded, rpc) {
     },
   });
   assert.equal(slot.name, "plugins.item");
-  const { status, sidechat } = slot.inject();
-  const draw = (view, form) => component({ view, form, status, sidechat, t: (key) => dictionaries.en[key] });
+  const { status, drawerProps } = slot.inject();
+  const draw = (view, form) => component({ view, form, status, drawerProps, t: (key) => dictionaries.en[key] });
   return { slot, status, draw };
 }
 

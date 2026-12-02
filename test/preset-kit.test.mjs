@@ -242,7 +242,7 @@ test('all eleven patches use host services and keep compaction and delegation wi
       assert.ok(!plugins.has('tool-ask-user') && !plugins.has('planning'));
       assert.equal(plugins.get('tool-goal').config.blockedAfterConsecutiveRounds, 3);
     }
-    if (['pp-build', 'pp-batch', 'pp-delegate'].includes(preset)) {
+    if (['pp-build', 'pp-delegate', 'pp-self-audit'].includes(preset)) {
       const delegation = plugins.get('delegation').config;
       const listRow = delegation.find(({ id }) => id === 'tool-subagent-list-agents');
       const exploreRow = delegation.find(({ id }) => id === 'tool-subagent-explore');
@@ -272,10 +272,43 @@ test('all eleven patches use host services and keep compaction and delegation wi
           provider: 'spawn', toolName: 'subagent_explore', agentPreset: 'pp-review',
         });
       }
+      if (preset === 'pp-self-audit') {
+        const verifierRow = delegation.find(({ id }) => id === 'tool-subagent-verifier');
+        const verifier = resolveExpression(verifierRow.config, { splitControl: true, independentPreset: false });
+        assert.deepEqual(verifier.toolFilter.allow, ['read', 'glob', 'grep', 'skill', 'send_message', 'swarm_board']);
+      }
       if (preset === 'pp-delegate') {
         assert.equal(delegation.find(({ id }) => id === 'tool-subagent-worker').config.provider, 'spawn');
         assert.equal(delegation.find(({ id }) => id === 'tool-subagent-fork').config.provider, 'fork');
       }
     }
+  }
+});
+
+test('delegated filters mask parent schemas and deny hidden calls without affecting the parent', async () => {
+  const { agent, local, makeContext } = fixture();
+  const readonly = ['read', 'skill', 'swarm_board', 'send_message', 'acp_status'];
+  const parent = ['enter_plan_mode', 'exit_plan_mode', 'create_goal', 'get_goal', 'update_goal', 'goal_complete',
+    'ask_user_question', 'session_recall', 'list_agents', 'subagent_ops', 'subagent_coder'];
+  for (const name of [...parent, ...readonly]) local.set(name, { name });
+  const source = await readFile(new URL('../presets/pp-swarm-full.patch.yml', import.meta.url), 'utf8');
+  const [{ insert: [preset] }] = YAML.parse(source, { customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: value => value }] });
+  const config = preset.config.plugins.find(row => row.id === 'powerpack-preset-kit').config;
+  const { ctx, handlers, guards } = makeContext();
+  apply(ctx, config);
+  for (const delegationDepth of [0, 1]) {
+    agent.session = { header: { delegationDepth } };
+    handlers.get('agent/created').handler({ agent });
+    for (const name of parent) {
+      assert.equal(Boolean(agent.ctx.tools.get(name)), delegationDepth === 0, name);
+      const denial = guards[0]({ agent, name });
+      if (delegationDepth) assert.match(denial, /disabled in pp-swarm-full/);
+      else assert.equal(denial, undefined);
+    }
+    for (const name of [...readonly, 'run_code', 'edit']) {
+      assert.ok(agent.ctx.tools.get(name), name);
+      assert.equal(guards[0]({ agent, name }), undefined);
+    }
+    handlers.get('agent/disposed').handler({ agent });
   }
 });

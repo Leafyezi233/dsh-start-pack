@@ -91,6 +91,7 @@ export function createHost(anchor, options = {}) {
       return session.events.reduce(definition.apply, definition.init(session.header, 0))
     },
   })
+  ctx.provide('tools', { getAll: () => [] })
   ctx.provide('loader', { entries: () => options.entries ?? [] })
   ctx.provide('profileContext', { installAnchor: anchor, startedBundles: options.bundles ?? [] })
   ctx.provide('skills', {
