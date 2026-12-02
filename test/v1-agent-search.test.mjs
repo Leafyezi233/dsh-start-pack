@@ -59,6 +59,26 @@ test('native provider inventory does not make an enabled but unregistered provid
 	assert.equal(status.selectedProvider, 'aggregated');
 	assert.deepEqual(status.registeredProviders, ['deepseek-official']);
 });
+test('official exa/perplexity and runtime-registered custom providers avoid false mismatch warnings', () => {
+	const exa = pkg('@deepseek-ai/dsh-web-search-exa');
+	const exaStatus = probeSearch(ctx(stock, exa, web('exa')));
+	assert.equal(exaStatus.state, 'configured-unverified');
+	assert.equal(exaStatus.selectedProvider, 'exa');
+
+	const custom = pkg('dsh-web-search-anysearch');
+	const withRegistry = (rows, ids) => ({
+		get: (key) => key === 'web'
+			? { listProviders: () => ({ search: ids.map((id) => ({ id })) }) }
+			: rows.get(key),
+	});
+	const pinnedCustom = probeSearch(withRegistry(ctx(stock, custom, web('anysearch')), ['deepseek-official', 'anysearch']));
+	assert.equal(pinnedCustom.state, 'configured-unverified');
+	assert.equal(pinnedCustom.selectedProvider, 'anysearch');
+
+	const singleCustom = probeSearch(withRegistry(ctx(custom), ['anysearch']));
+	assert.equal(singleCustom.state, 'configured-unverified');
+	assert.equal(singleCustom.selectedProvider, 'anysearch');
+});
 
 const event = (seq, result) => ({ type: 'tool/result', seq, data: { toolName: 'test', result } });
 test('nested tool errors are detected and bounded; no raw secrets in the compact snapshot', () => {
