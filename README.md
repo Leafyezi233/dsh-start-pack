@@ -23,7 +23,16 @@ A zero-build, zero-third-party-runtime-dependency capability pack for DeepSeek H
 
 ## Install / develop
 
-Use an authorized checkout, Node.js 24, and a DSH 0.2.x profile with its required host packages. Register/link this package through the deployment's native DSH bundle installer, including its declared patches. Do not add a local filesystem provider or bypass native sandbox configuration. The baseline packaging workflow uses `npm pack` to inspect the installable bundle.
+Use Node.js 24 with the DSH 0.2.x CLI and `pnpm` on PATH. From the repository root, link the bundle into a Web profile and start DSH.
+
+```sh
+dsh plugin --profile web add "link:$PWD"
+dsh --profile web --no-open
+```
+
+Open the URL printed by DSH. In **Plugins**, open Powerpack to check the active compaction mode and bundled skill count. Start a new session to choose a `pp-*` preset. For an isolated evaluation, set `DSH_HOME` to a fresh directory before running both commands.
+
+### Development checks
 
 ```sh
 npm ci --legacy-peer-deps
@@ -65,6 +74,7 @@ Settings are grouped by compression, features, guardrails and swarm quotas. Nati
 
 Powerpack 面向 DSH 0.2.x、Node.js 24，提供十档工作预设（外加旧版 `pp-delegate` 兼容入口）、200K 上下文水位、分级护栏、蜂群任务板和只读 SideChat。大多数预设默认使用 PTC；严格自审核编码、签发写租约的主控及编码子代理使用原生工具呈现。运行时不引入第三方依赖，也不替代宿主文件系统或沙箱。
 
+- 安装前确认 `dsh` 与 `pnpm` 在 PATH 中。进入仓库根目录后执行上方两条命令，在 Web 的插件页确认 Powerpack 已加载，再在新会话选择预设。
 - 默认优先 `billion-context`：150K 预警、164K 自动检查点，原生兜底需明确开启。工具缺失时面板显示，不能把未知遥测当成真实数值。
 - 蜂群先登记 DAG，再签发互斥写范围。核验报告等待正常退出才确认；重叠修改会使核验失效。日志恢复后的租约默认隔离，只有宿主确认终止后才可安全回收。
 - `/pp-handoff` 和 `/pp-resume` 跨会话交接，`session_recall` 按需查看；检查点仅提取限量、脱敏的事实与显式决策，不写入静态提示词，也不保存完整对话。
