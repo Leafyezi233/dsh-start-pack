@@ -467,7 +467,7 @@ export async function verifySelfAudit(root, fromHost, cwd) {
 
   const results = [];
   const end = Promise.withResolvers();
-  let verifier;
+  let verifier, verifierShape;
   class VerifierFixture extends LlmAdapter {
     async *stream({ messages }) {
       const calls = messages.filter(message => message.role === 'tool');
@@ -475,7 +475,7 @@ export async function verifySelfAudit(root, fromHost, cwd) {
         yield* toolCalls([['swarm_board', { action: 'verify', command: verifyCommand }]]);
       } else if (calls.length === 1) {
         // The smoke checks report separately, including on a host with no sandbox backend.
-        yield* toolCalls([['swarm_board', { action: 'report', taskId: 'parent-verification', result: 'changes_requested' }]]);
+        yield* toolCalls([['swarm_board', { action: 'report', taskId: 'parent-verification', result: 'changes_requested', notes: 'fixture review token=privateValue' }]]);
       } else {
         yield* textReply('Verifier recorded the fixture review.');
       }
@@ -489,7 +489,10 @@ export async function verifySelfAudit(root, fromHost, cwd) {
     assert.equal(root.sandboxPolicy.resolve({ session: agent.session }).mode, 'read-only');
   }, { global: true });
   const unlistenResult = root.on('tools/result', (exec, result) => {
-    if (exec.agent === verifier && exec.name === 'swarm_board') results.push([exec.arguments.action, result]);
+    if (exec.agent === verifier && exec.name === 'swarm_board') {
+      verifierShape ??= verifier.ctx.tools.get('swarm_board', verifier)?.parameters;
+      results.push([exec.arguments.action, result]);
+    }
   }, { global: true });
   const unlistenEnd = root.on('subagent/end', info => {
     if (info.id === verifier?.session.id) end.resolve(info.stopReason);
@@ -521,6 +524,12 @@ export async function verifySelfAudit(root, fromHost, cwd) {
     ]), 'completed');
     assert.deepEqual(results.map(([action]) => action), ['verify', 'report']);
     assert.equal(results[1][1].isError, false, JSON.stringify(results[1][1].content));
+    assert.equal(verifierShape.properties.notes.type, 'string');
+    assert.equal(Object.hasOwn(verifierShape.properties, 'tasks'), false);
+    const evidence = JSON.stringify(runtime.statusFor(agent).verification);
+    assert.match(evidence, /fixture review token=\[REDACTED\]/);
+    assert.doesNotMatch(evidence, /privateValue/);
+    assert.match(runtime.completionIssue(agent), /review: fixture review token=\[REDACTED\]/);
     assert.match(runtime.completionIssue(agent), /unverified revision \(dirty: verifier\.test\.cjs/);
     return assertVerifierShell(results[0][1]);
   } finally {

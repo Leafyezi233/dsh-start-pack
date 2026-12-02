@@ -71,7 +71,7 @@ function writer(tool,provider='spawn'){return `              - id: tool-${tool.r
                   provider: ${provider}
                   toolName: ${tool}
                   backgroundMode: continuable`;}
-function delegation(roles,board=false,audit=false){return `          - id: delegation
+function delegation(roles,board=false){return `          - id: delegation
             name: 'cordis:group'
             group: true
             isolate:
@@ -92,7 +92,7 @@ function delegation(roles,board=false,audit=false){return `          - id: deleg
                       throw error;
                     }
                   })()
-${roles.map(role=>['explore','scout','verifier'].includes(role)?readonlyDelegate('subagent_'+role,board||(audit&&role==='verifier')):writer('subagent_'+role,role==='fork'?'fork':'spawn')).join('\n')}`;}
+${roles.map(role=>['explore','scout','verifier'].includes(role)?readonlyDelegate('subagent_'+role,board):writer('subagent_'+role,role==='fork'?'fork':'spawn')).join('\n')}`;}
 export const definitions=[
   {id:'build',name:'日常主力编码',description:'PTC 编码、验证和只读探索',roles:['explore'],planning:true,goal:true,todo:true,web:true,ask:true,recall:true,ops:true},
   {id:'review',name:'只读审计与调研',description:'严格只读审查与调研',readonly:true,web:true,ask:true,childBoard:true},
@@ -108,7 +108,7 @@ export const definitions=[
 ];
 export const presetNames=definitions.map(d=>'pp-'+d.id);
 export function renderPreset(d,index){
-  const id='pp-'+d.id,rows=[instructions,...(!d.readonly?[shell]:[]),...fs,...(!d.readonly&&!d.brief?[plugin('tool-jobs')]:[]),...skills,...(d.goal?goal:[]),...(d.planning?[planning]:[]),compaction(d.brief),...(d.roles?[delegation(d.roles,d.board,d.audit)]:[]),...(d.ask?[plugin('tool-ask-user')]:[]),...(d.todo?[plugin('tool-todo','              allowParallelInProgress: true')]:[]),...(d.web?[plugin('tool-web','              fetch: true\n              searchTimeoutMs: 60000')]:[]),...(!d.brief?[`          - id: present\n            name: '@deepseek-ai/dsh-tool-present'`]:[]),plugin('agent-tool-presentation','              mode: '+(d.brief?'native':'ptc')).replace('id: agent-tool-presentation','id: tool-presentation')];
+  const id='pp-'+d.id,rows=[instructions,...(!d.readonly?[shell]:[]),...fs,...(!d.readonly&&!d.brief?[plugin('tool-jobs')]:[]),...skills,...(d.goal?goal:[]),...(d.planning?[planning]:[]),compaction(d.brief),...(d.roles?[delegation(d.roles,d.board)]:[]),...(d.ask?[plugin('tool-ask-user')]:[]),...(d.todo?[plugin('tool-todo','              allowParallelInProgress: true')]:[]),...(d.web?[plugin('tool-web','              fetch: true\n              searchTimeoutMs: 60000')]:[]),...(!d.brief?[`          - id: present\n            name: '@deepseek-ai/dsh-tool-present'`]:[]),plugin('agent-tool-presentation','              mode: '+(d.brief?'native':'ptc')).replace('id: agent-tool-presentation','id: tool-presentation')];
   if(d.recall||d.ops||d.board||d.childBoard)rows.push(`          - id: powerpack-runtime-tools
             name: '@local/dsh-powerpack/runtime-tools'
             config:
@@ -116,8 +116,13 @@ export function renderPreset(d,index){
               ops: ${Boolean(d.ops)}
               board: ${Boolean(d.board)}
               childBoard: ${Boolean(d.childBoard)}`);
-  let section=d.brief?'先读后改。保持改动最小。直接交付结论。':`你是使用 {{model}} 的${d.readonly?'只读':'工程'}代理。多文件读取、结构化筛选、并行独立调用优先在单次 run_code 内完成，只返回路径、行号、状态和结论。按需读取专项 Skill。`;
-  if(d.board)section+=' 先在 swarm_board 登记 DAG 和互斥写范围，assign 后把 spawnPrefix 放入 description 或 prompt 首个非空行，再派发对应角色。';
+  const transportHint=d.id==='self-audit'
+    ? '使用原生文件与验证工具，只返回路径、行号、状态和结论。'
+    : d.board
+      ? '主控在只读 PTC 阶段可用 run_code 批量读取；进入写任务或作为受委派代理时使用原生工具，只返回路径、行号、状态和结论。'
+      : '多文件读取、结构化筛选、并行独立调用优先在单次 run_code 内完成，只返回路径、行号、状态和结论。';
+  let section=d.brief?'先读后改。保持改动最小。直接交付结论。':`你是使用 {{model}} 的${d.readonly?'只读':'工程'}代理。${transportHint}按需读取专项 Skill。`;
+  if(d.board)section+=' 仅主控在 swarm_board 登记 DAG、分配任务和派发；assign 后将 spawnPrefix 放入 description 或 prompt 首个非空行。子代理只执行已分配的任务。';
   if(d.audit)section+=' 修改后运行验证；失败或无证据不得宣称完成。';
   if(d.id==='self-audit')section+=' 独立 verifier 可用 swarm_board 的 verify 动作只读运行验证，须通过 swarm_board.report 对 parent-verification 提交 passed 或 changes_requested；交付前等待核验结束。';
   if(d.batch)section+=' 不向用户提问；连续三轮受阻则标记 blocked。';

@@ -115,7 +115,7 @@
                       ...config,
                       backgroundMode: 'continuable',
                       persona: 'You are a Powerpack read-only exploration agent. Gather evidence and report findings.',
-                      toolFilter: { allow: ['read', 'glob', 'grep', 'skill', 'send_message', 'swarm_board'] }
+                      toolFilter: { allow: ['read', 'glob', 'grep', 'skill', 'send_message'] }
                     };
                   })()
           - id: tool-ask-user
@@ -147,7 +147,7 @@
             config:
               preset: pp-self-audit
               section: >-
-                你是使用 {{model}} 的工程代理。多文件读取、结构化筛选、并行独立调用优先在单次 run_code 内完成，只返回路径、行号、状态和结论。按需读取专项 Skill。 修改后运行验证；失败或无证据不得宣称完成。 独立 verifier 可用 swarm_board 的 verify 动作只读运行验证，须通过 swarm_board.report 对 parent-verification 提交 passed 或 changes_requested；交付前等待核验结束。 200K 水位升高时按 context-cache-hygiene 使用 billion-context，缺失时不要擅自使用其他压缩。
+                你是使用 {{model}} 的工程代理。使用原生文件与验证工具，只返回路径、行号、状态和结论。按需读取专项 Skill。 修改后运行验证；失败或无证据不得宣称完成。 独立 verifier 可用 swarm_board 的 verify 动作只读运行验证，须通过 swarm_board.report 对 parent-verification 提交 passed 或 changes_requested；交付前等待核验结束。 200K 水位升高时按 context-cache-hygiene 使用 billion-context，缺失时不要擅自使用其他压缩。
               catalogFilter:
                 denyPrefixes: [team_, spawn_teammate, wait_agent]
                 delegatedDeny: [enter_plan_mode, exit_plan_mode, create_goal, update_goal, get_goal, goal_complete, ask_user_question, session_recall, subagent_ops, list_agents]

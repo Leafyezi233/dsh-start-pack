@@ -116,6 +116,11 @@ try {
     assert.deepEqual([options.sandbox, options.approval], [sandbox, approval], id);
   }
 
+  // Test real loader entries without invoking a search provider or calling its network.
+  const { probeSearch } = await import('../../lib/search-probe.js');
+  const search = probeSearch(root);
+  assert.ok(search.installedProviders.includes('@deepseek-ai/dsh-web-search-deepseek'), 'stock search not present in real loader inventory');
+  assert.equal(search.state, 'stock-selected', JSON.stringify(search));
   const inventory = await root.agentPresets.compositionInventory();
   for (const preset of presets) {
     const installed = inventory.find(({ id }) => id === preset);
@@ -137,6 +142,7 @@ try {
   const skill = await root.skills.get('dsh-bundle-packaging', { cwd });
   assert.equal(skill?.name, 'dsh-bundle-packaging');
 
+  console.log('SideChat native RPC ' + await verifySideChatRpc(root, fromHost, cwd));
   for (const preset of presets) {
     const row = await root.agentPresets.resolve(preset);
     assert.ok(!row.broken, row.broken);
@@ -158,6 +164,10 @@ try {
       };
       if (preset === 'pp-swarm-full') {
         for (const tool of ['swarm_board', 'session_recall', 'subagent_ops']) assert.ok(tools.has(tool), tool);
+        const shape = runtime.get('swarm_board', agent).parameters;
+        assert.equal(shape.properties.tasks.items.type, 'object');
+        assert.deepEqual(shape.properties.result.enum, ['passed', 'changes_requested']);
+        assert.equal(shape.properties.notes.type, 'string');
       }
       assert.ok(tools.has('read'), `${preset} is missing its read tool`);
       for (const name of tools) {
@@ -250,7 +260,6 @@ try {
   assert.ok(status.audit.recent.every((event) => Object.keys(event).every(
     (key) => ['type', 'timestamp', 'tool'].includes(key),
   )), 'audit exposes more than the event category, timestamp and tool');
-  console.log('SideChat native RPC ' + await verifySideChatRpc(root, fromHost, cwd));
   const { shell: workerShell } = await verifyDelegation(root, fromHost, cwd);
   console.log(`Explore and worker sandbox separation passed. Worker shell check ${workerShell}.`);
 
