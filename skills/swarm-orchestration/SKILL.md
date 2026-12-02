@@ -12,3 +12,42 @@ Choose scout for read-only exploration, lite for independent coding partitions, 
 Writer scopes are canonical workspace paths. Use native file tools with absolute destinations. Shared manifests and lockfiles belong to the parent, and arbitrary shell execution is denied in scoped children because it cannot prove file scope. Wait for termination before releasing an active lease. A cancellation request is not termination.
 
 Use `artifact_put`/`artifact_get` only for compact, redacted structured results. If a read-only child cannot see the scoped board, return a compact summary to its parent. Verifiers report independent evidence; do not finalize with unfinished tasks or unverified modifications.
+
+## Worked example
+
+Suppose a feature changes a parser and adds tests in separate directories. First survey the entry point and choose a small task graph. Assign the parser task only after its dependencies are complete.
+
+```js
+await tools.swarm_board({
+  action: "plan",
+  tasks: [
+    { id: "parser", role: "coder", writeScopes: ["src/parser"] },
+    { id: "parser-review", role: "verifier", dependsOn: ["parser"] },
+  ],
+});
+await tools.swarm_board({ action: "assign", taskId: "parser" });
+await tools.subagent_coder({
+  description: "[pp-task:parser] Handle empty input",
+  prompt: "Change only src/parser. Preserve existing parsing behavior. Record exact files and test outcomes.",
+});
+```
+
+Use the available delegation schema for optional background and model fields. Check board status before retrying a failed spawn. An assigned lease may already be claimed by a concurrent call. After a clean worker exit, assign the verifier task and ask it to review the actual diff against the worker’s lease.
+
+## Verification inside a lease
+
+A live coder or fork writer can use the board to request a test check without broadening its native file-write scope.
+
+```js
+const check = await tools.swarm_board({
+  action: "verify",
+  command: "node --test test/parser.test.mjs",
+});
+inspect({ ok: check.ok, exitCode: check.exitCode });
+```
+
+The check starts in the workspace and runs through the host’s read-only shell policy. If it needs to write caches or generated files, report that requirement. The parent can run an appropriate check after active writer leases close. Keep that outcome separate from any earlier read-only check.
+
+## Report and finalize
+
+A writer reports the actual file list and command results on its own task. A verifier reads the change, confirms that files stay inside the lease, and reports `passed` or `changes_requested` for a dependency at the revision it reviewed. The verifier’s clean exit confirms its receipt. A renewed edit invalidates evidence for the affected revision. After a restart, inspect quarantined leases and establish that their agents ended before release. Use `status` before `finalize` to distinguish completed, unverified, and still-active tasks.

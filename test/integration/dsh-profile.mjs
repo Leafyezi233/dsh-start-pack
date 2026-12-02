@@ -9,6 +9,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { listPresetTools } from '../../lib/preset-kit.js';
 import { verifyDelegation } from './delegation.mjs';
+import { verifySideChatRpc } from './sidechat-rpc.mjs';
 
 const [installPrefix, packPath = fileURLToPath(new URL('../../', import.meta.url)), biliPath, biliMode = 'off']
   = process.argv.slice(2);
@@ -153,16 +154,26 @@ try {
         const execution = { agent, name, arguments: {} };
         return runtime.guardReason ? runtime.guardReason(execution) : runtime.checkGuards(execution)?.reason;
       };
+      if (preset === 'pp-swarm-full') {
+        for (const tool of ['swarm_board', 'session_recall', 'subagent_ops']) assert.ok(tools.has(tool), tool);
+      }
       assert.ok(tools.has('read'), `${preset} is missing its read tool`);
       for (const name of tools) {
         assert.ok(!name.startsWith('team_'), `${preset} exposes legacy team tool ${name}`);
+      }
+      if (['pp-review', 'pp-architect', 'pp-swarm-scout'].includes(preset)) {
+        assert.equal(root.approval.effectivePolicy(agent.session), 'ask');
+        assert.match(guardReason('run_code'), /requires/);
+        root.permissionPresets.set(agent.session, 'read-only');
+        assert.equal(root.permissionPresets.current(agent.session), 'read-only');
+        assert.equal(root.approval.effectivePolicy(agent.session), 'ask');
+        assert.equal(guardReason('run_code'), undefined);
       }
       if (preset === 'pp-review') {
         for (const name of ['write', 'edit', 'bash', 'pwsh', 'subagent_explore', 'subagent_worker']) {
           assert.ok(!tools.has(name), `review exposes ${name}`);
           assert.match(guardReason(name), /readonly-guard/);
         }
-        assert.match(guardReason('run_code'), /requires/);
       }
       if (preset === 'pp-batch') {
         assert.ok(!tools.has('ask_user_question'));
@@ -212,6 +223,7 @@ try {
   assert.ok(status.audit.recent.every((event) => Object.keys(event).every(
     (key) => ['type', 'timestamp', 'tool'].includes(key),
   )), 'audit exposes more than the event category, timestamp and tool');
+  console.log('SideChat native RPC ' + await verifySideChatRpc(root, fromHost, cwd));
   const { shell: workerShell } = await verifyDelegation(root, fromHost, cwd);
   console.log(`Explore and worker sandbox separation passed. Worker shell check ${workerShell}.`);
 

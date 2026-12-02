@@ -16,7 +16,6 @@
           projectInstructions: true
           crossSession: true
           sideChat: true
-          fsObservation: true
           webTools: true
           planning: true
           todo: true

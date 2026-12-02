@@ -1,4 +1,4 @@
+# Keep the host's native read-before-edit and stale-version policy active.
+# A deployment can override this row in its own profile patch.
 - id: fs-observation-policy
-  name: '@local/dsh-powerpack/fs-observation'
   disabled: false
-  inject: [ppRuntime]

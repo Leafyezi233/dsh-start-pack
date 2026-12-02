@@ -1,6 +1,6 @@
 # DSH Powerpack v1
 
-A zero-build, zero-third-party-runtime-dependency capability pack for DeepSeek Harness (DSH) 0.2.x / Node.js 24. This alpha is a development preview: use a disposable workspace until native-host acceptance is complete. See [V1-IMPLEMENTATION.md](V1-IMPLEMENTATION.md) for the exact implementation status and limitations.
+A zero-build, zero-third-party-runtime-dependency capability pack for DeepSeek Harness (DSH) 0.2.x / Node.js 24. This alpha is a development preview. Use a disposable DSH profile while evaluating it.
 
 中文说明见下方。The plugin uses DSH's own tools, permission policies, sandbox and session lifecycle, not a substitute filesystem or sandbox.
 
@@ -26,10 +26,10 @@ A zero-build, zero-third-party-runtime-dependency capability pack for DeepSeek H
 Use an authorized checkout, Node.js 24, and a DSH 0.2.x profile with its required host packages. Register/link this package through the deployment's native DSH bundle installer, including its declared patches. Do not add a local filesystem provider or bypass native sandbox configuration. The baseline packaging workflow uses `npm pack` to inspect the installable bundle.
 
 ```sh
-npm ci
+npm ci --legacy-peer-deps
 npm run presets:check
 npm test
-npm run test:host
+npm run test:host -- /path/to/standalone-dsh-install
 npm pack --dry-run
 ```
 
@@ -45,17 +45,19 @@ The default 200,000-token budget warns at 75% and checkpoints at 82%. The plugin
 
 1. `swarm_board.plan` records a DAG with role, dependencies, and nonoverlapping write scopes.
 2. `swarm_board.assign` reserves a task; spawn with `[pp-task:<id>]` at the start of the description. The runtime atomically claims and binds the reservation.
-3. Scouts share compact artifacts via `artifact_put` / `artifact_get`. Coders use native scoped file operations, not arbitrary shell. `subagent_ops.wait` is a bounded barrier; `inspect`, `cancel`, `broadcast` are ownership checked.
+3. Scouts share compact artifacts via `artifact_put` / `artifact_get`. Coders edit using native scoped file tools and can run test or type-check commands through the board’s `verify` action. `subagent_ops.wait` is a bounded barrier; `inspect`, `cancel`, `broadcast` are ownership checked.
 4. A verifier depends on the corresponding completed coder task and reports `passed` or `changes_requested`. Pass is provisional until native successful termination, and a subsequent overlapping write invalidates evidence.
 5. Strict `finalize` / Goal completion requires completed, verified tasks. In self-audit presets, a native Stop hook steers at most three continuations and leaves an explicit blocked status if verification is missing. It cannot retract already-streamed text or guarantee the host will suppress an unverified final reply.
 
 Task, artifact and lease snapshots use a native session-log projection when supported, with an atomic outside-workspace journal fallback. Replayed write leases are quarantined: no recovered lease grants write authority. Do not force-release an orphaned writer without confirmed native termination. A new clean session plus the project handoff is the conservative recovery path if ownership cannot be proved.
 
-Native sandbox policy is the security boundary. Protected-path checks prevent common accidental edits and detect obvious literal protected paths in shell commands. General shell/interpreter programs cannot be proved safe by string inspection; scoped writers cannot use shell, and untrusted projects should be tested in disposable native sandboxes. The guard is not a substitute for OS sandbox enforcement.
+Native sandbox policy is the security boundary. Protected-path checks prevent common accidental edits and detect obvious literal protected paths in shell commands. General shell/interpreter programs cannot be proved safe by string inspection; a scoped writer can use `swarm_board({ action: "verify", command: "node --test" })` while its lease is active. The native shell runs that command in read-only mode and fails closed when a sandbox backend is unavailable. For suites that need to create artifacts, the parent can arrange a separate native validation run after writer leases are released. The guard is not a substitute for OS sandbox enforcement.
+
+To override the host-wide native read-before-edit policy, configure the `fs-observation-policy` row in your DSH profile overlay.
 
 ## SideChat and settings
 
-Open SideChat from the plugin page or global launcher. Choose an active main session, ask about progress/errors/risk, and optionally copy the advisor's reply for manual use. It creates a separate read-only agent, requires authenticated owner RPC and native `approval: never`, mirrors compact progress and live text, and never writes main-session messages or modifies the main prompt. Missing host capabilities fail closed. Closing disposes the companion; idle companions expire after 15 minutes.
+Open SideChat from the plugin page or global launcher. Choose an active main session, ask about progress/errors/risk, and optionally copy the advisor's reply for manual use. It creates a separate read-only agent, requires authenticated owner RPC and native `approval: never`, mirrors compact progress and live text, and never writes main-session messages or modifies the main prompt. Hosts without native owner principals leave SideChat unavailable. Closing disposes the companion; idle companions expire after 15 minutes.
 
 Settings are grouped by compression, features, guardrails and swarm quotas. Native restrictions are refreshed at safe request boundaries for already-mounted tools. Enabling a plugin that was omitted at initial composition requires a new session or supported native recompose. Memory/project instructions are composition-time filters; permission switches do not intentionally rewrite static Powerpack contract text.
 
@@ -69,4 +71,4 @@ Powerpack 面向 DSH 0.2.x、Node.js 24，提供十档工作预设（外加旧�
 - SideChat 为独立只读伴生会话，只接受已认证 owner，关闭时释放，15 分钟空闲回收；不向主会话自动发送任何内容。
 - 设置页支持预算、比例、并发上限、护栏档位与功能开关。已挂载工具在请求边界动态裁剪；未挂载模块的重新开启需新会话或宿主原生装配。
 
-本版本仍为开发预览，真实宿主、浏览器、发布验收及缓存重算率测量未完成。完整限制与手动验证清单见 [V1-IMPLEMENTATION.md](V1-IMPLEMENTATION.md)。
+本版本仍为开发预览。云端的宿主和浏览器检查使用临时 profile 及脚本化模型。Windows 桌面权限、支持原生 Shell 沙箱的环境和真实模型缓存指标仍需实机验证。

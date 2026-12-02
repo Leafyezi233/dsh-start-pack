@@ -42,7 +42,7 @@ test('all seven specialized bundled skills have valid frontmatter and fit the co
 
       const body = document.slice(frontmatter[0].length).replaceAll('\r\n', '\n').trim();
       const bodyTokens = await countTokens(body, tokenizer, tokenOptions);
-      assert.ok(bodyTokens >= 60 && bodyTokens <= 1200, `body uses ${bodyTokens} ${tokenizer} tokens`);
+      assert.ok(bodyTokens >= 400 && bodyTokens <= 2500, `body uses ${bodyTokens} ${tokenizer} tokens`);
     });
   }
   const catalogTokens = await countTokens(catalogLines.join('\n'), tokenizer, tokenOptions);

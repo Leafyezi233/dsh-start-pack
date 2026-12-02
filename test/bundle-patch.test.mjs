@@ -26,7 +26,7 @@ test('bundle manifest loads the host patch and all declared preset patches in or
   const hostRows = patches[0].flatMap((entry) => entry.insert ?? [entry]);
   assert.deepEqual(hostRows.map((entry) => entry.id).sort(), ['permission', 'powerpack', 'powerpack-skills']);
 
-  assert.deepEqual(patches[1], [{ id: 'fs-observation-policy', name: '@local/dsh-powerpack/fs-observation', disabled: false, inject: ['ppRuntime'] }]);
+  assert.deepEqual(patches[1], [{ id: 'fs-observation-policy', disabled: false }]);
 
   for (const [index, patch] of patches.slice(2).entries()) {
     assert.deepEqual(patch.flatMap((entry) => entry.insert ?? [entry]).map((entry) => entry.id), [

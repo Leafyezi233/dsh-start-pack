@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 import YAML from 'yaml';
 import { apply, listPresetTools } from '../lib/preset-kit.js';
 
-const presetNames = ['pp-build', 'pp-review', 'pp-batch', 'pp-delegate', 'pp-brief'];
+import { definitions, presetNames } from '../scripts/sync-presets.mjs';
 
 function fixture() {
   const host = new Map(['acp_status', 'comfyui_image', 'team_new', 'web_fetch', 'read']
@@ -205,7 +205,8 @@ test('brief removes plugin chatter and preserves user, instructions, and skill m
   assert.throws(() => apply(ctx, { section: 'Now: {{timestamp}}' }), /only the \{\{model\}\}/u);
 });
 
-test('five patches use host services and keep compaction and delegation wiring consistent', async () => {
+test('all eleven patches use host services and keep compaction and delegation wiring consistent', async () => {
+  assert.equal(presetNames.length, 11);
   for (const [index, preset] of presetNames.entries()) {
     const patch = await readFile(new URL(`../presets/${preset}.patch.yml`, import.meta.url), 'utf8');
     const expressions = {
@@ -228,6 +229,12 @@ test('five patches use host services and keep compaction and delegation wiring c
       ['compaction-basic', 'command-compact', 'tool-result-pruner']);
     assert.ok(row.config.plugins.every(({ isolate }) => !isolate?.fs));
     assert.ok(row.config.plugins.every(({ name }) => name !== '@deepseek-ai/dsh-fs-local'));
+    const definition = definitions[index];
+    const kit = plugins.get('powerpack-preset-kit').config;
+    assert.equal(kit.preset, preset);
+    assert.equal(plugins.has('delegation'), Boolean(definition.roles));
+    assert.equal(Boolean(plugins.get('powerpack-runtime-tools')?.config.board), Boolean(definition.board));
+    if (definition.readonly) assert.ok(kit.denyGuard.readonlyTransport);
     if (preset === 'pp-review') {
       assert.ok(!plugins.has('delegation') && !plugins.has('tool-bash') && !plugins.has('tool-pwsh'));
     }
