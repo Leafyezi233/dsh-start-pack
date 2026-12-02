@@ -16,6 +16,7 @@
           projectInstructions: true
           crossSession: true
           sideChat: true
+          allowLegacyLocalSideChat: false
           webTools: true
           planning: true
           todo: true

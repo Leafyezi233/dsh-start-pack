@@ -23,7 +23,7 @@ A zero-build, zero-third-party-runtime-dependency capability pack for DeepSeek H
 
 ## Install / develop
 
-Use Node.js 24 and `pnpm`. This prerelease targets DSH **0.2.0-rc.2** (SideChat unavailable) and **0.2.1-rc.5** (native owner authentication supports SideChat). Other DSH builds are not covered by this release. From the repository root, link the bundle into a Web profile and start DSH.
+Use Node.js 24 and `pnpm`. This prerelease targets DSH **0.2.0-rc.2** (SideChat off by default; a loopback-only local opt-in is available) and **0.2.1-rc.5** (native owner authentication supports SideChat). Other DSH builds are not covered by this release. From the repository root, link the bundle into a Web profile and start DSH.
 
 ```sh
 dsh plugin --profile web add "link:$PWD"
@@ -95,7 +95,7 @@ To override the host-wide native read-before-edit policy, configure the `fs-obse
 
 ## SideChat and settings
 
-Open SideChat from the plugin page or global launcher. Choose an active main session, ask about progress, errors or risks, or use **Draft steer prompt** to prepare a short correction. Copy the reply to paste it manually into the main session. Press Escape to close the drawer. It creates a separate read-only agent, requires authenticated owner RPC and native `approval: never`, mirrors compact progress and live text, and never writes main-session messages or modifies the main prompt. Hosts without native owner principals leave SideChat unavailable. Closing disposes the companion. Idle companions expire after 15 minutes. Reopen SideChat after changing the main session’s model or provider.
+Open SideChat from the plugin page or global launcher. Choose an active main session, ask about progress, errors or risks, or use **Draft steer prompt** to prepare a short correction. Copy the reply to paste it manually into the main session. Press Escape to close the drawer. It creates a separate read-only agent, requires authenticated owner RPC and native `approval: never`, mirrors compact progress and live text, and never writes main-session messages or modifies the main prompt. Hosts without native owner principals leave SideChat unavailable unless the loopback-only legacy opt-in is enabled (Advanced settings → Features → Allow legacy local SideChat, i.e. `features.allowLegacyLocalSideChat: true`). That opt-in never overrides a real non-owner principal and is refused on a non-loopback listener. Closing disposes the companion. Idle companions expire after 15 minutes. Reopen SideChat after changing the main session’s model or provider.
 
 The plugin page keeps the core controls visible and groups compression, features, guardrails and swarm quotas under Advanced settings. The preset guide shows four common presets and seven specialized options. The audit card filters policy and native permission events by category. Native restrictions are refreshed at safe request boundaries for already-mounted tools. Enabling a plugin that was omitted at initial composition requires a new session or supported native recompose. Memory/project instructions are composition-time filters; permission switches do not intentionally rewrite static Powerpack contract text.
 
@@ -107,7 +107,7 @@ The plugin page keeps the core controls visible and groups compression, features
 - 默认优先 `billion-context`：150K 预警、164K 自动检查点，原生兜底需明确开启。工具缺失时面板显示，不能把未知遥测当成真实数值。
 - 蜂群先登记 DAG，再签发互斥写范围。派发时用 `assign` 返回的 `spawnPrefix` 绑定任务。独立核验员可通过 `swarm_board.verify` 在宿主只读沙箱中执行检查，再单独提交报告。核验报告在正常退出后确认，重叠修改会使其失效。日志恢复后的租约默认隔离，只有宿主确认终止后才可安全回收。
 - `/pp-handoff` 和 `/pp-resume` 跨会话交接，`session_recall` 按需查看；检查点仅提取限量、脱敏的事实与显式决策，不写入静态提示词，也不保存完整对话。
-- SideChat 需 DSH 0.2.1-rc.5 的原生身份验证；在 0.2.0-rc.2 上不可用。它是独立只读伴生会话，只接受已认证 owner，支持提炼纠偏指令和复制确认，按 Escape 关闭并释放会话。回复由用户手动粘贴，伴生会话空闲 15 分钟后回收。
+- SideChat 依赖 DSH 0.2.1-rc.5 的原生身份验证；在 0.2.0-rc.2 上默认关闭（fail-closed）。本机 `127.0.0.1` 单人评估可在「高级设置 → 功能开关」勾选「允许旧版宿主本机 SideChat」（`features.allowLegacyLocalSideChat: true`）开启；该开关绝不会覆盖真实的非 owner 身份，且非回环监听会自动拒绝，切勿在共享或非回环部署中开启。它是独立只读伴生会话，只接受已认证 owner，支持提炼纠偏指令和复制确认，按 Escape 关闭并释放会话。回复由用户手动粘贴，伴生会话空闲 15 分钟后回收。
 - 设置页支持预算、比例、并发上限、护栏档位与功能开关。已挂载工具在请求边界动态裁剪；未挂载模块的重新开启需新会话或宿主原生装配。
 
 本版本仍为开发预览。云端的宿主和浏览器检查使用临时 profile 及脚本化模型。Windows 桌面权限、支持原生 Shell 沙箱的环境和真实模型缓存指标仍需实机验证。
