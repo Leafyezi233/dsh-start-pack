@@ -10,7 +10,7 @@ const fixtures = {
       let defaultValue
       let wrapResult = false
       const run = value => {
-        const result = value === undefined ? defaultValue : parse(value)
+        const result = value === undefined ? (defaultValue === undefined ? undefined : parse(defaultValue)) : parse(value)
         return wrapResult ? { get: () => result } : result
       }
       run.volatile = () => { wrapResult = true; return run }
@@ -20,6 +20,7 @@ const fixtures = {
     }
     export default {
       boolean: () => schema(Boolean),
+      string: () => schema(String),
       number: () => schema(Number),
       natural: () => schema(Number),
       object: fields => schema(input => Object.fromEntries(

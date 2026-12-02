@@ -5,7 +5,7 @@
       config:
         id: pp-batch
         name: 无人值守批处理
-        description: 由 Goal 驱动的开发和验证循环
+        description: Goal 驱动的开发和验证循环
         order: 22
         plugins:
           - id: agent-instructions
@@ -52,9 +52,9 @@
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
                 config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
+                  thresholdChars: 10240
+                  headChars: 5120
+                  tailChars: 1536
           - id: delegation
             name: 'cordis:group'
             group: true
@@ -83,7 +83,7 @@
                     const requireHost = process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext')?.installAnchor ?? baseUrl);
                     const config = { provider: 'spawn', toolName: 'subagent_explore' };
                     const { Config } = requireHost('@deepseek-ai/dsh-tool-subagent');
-                    if (Object.hasOwn(Config.dict, 'agentPreset')) return { ...config, agentPreset: 'pp-review' };
+                    if (Config?.dict && Object.hasOwn(Config.dict, 'agentPreset')) return { ...config, agentPreset: 'pp-review' };
                     return {
                       ...config,
                       backgroundMode: 'continuable',
@@ -106,12 +106,19 @@
             name: '@deepseek-ai/dsh-agent-tool-presentation'
             config:
               mode: ptc
+          - id: powerpack-runtime-tools
+            name: '@local/dsh-powerpack/runtime-tools'
+            config:
+              recall: true
+              ops: false
+              board: false
+              childBoard: false
           - id: powerpack-preset-kit
             name: '@local/dsh-powerpack/preset-kit'
             config:
               preset: pp-batch
               section: >-
-                你是使用 {{model}} 的批处理代理。完成目标和验证闭环。局部歧义采用可逆方案并记录；连续三轮受同一外部条件阻断后标记 blocked。
+                你是使用 {{model}} 的工程代理。多文件读取、结构化筛选、并行独立调用优先在单次 run_code 内完成，只返回路径、行号、状态和结论。按需读取专项 Skill。 不向用户提问；连续三轮受阻则标记 blocked。 200K 水位升高时按 context-cache-hygiene 使用 billion-context，缺失时不要擅自使用其他压缩。
               catalogFilter:
                 denyPrefixes: [team_, spawn_teammate, wait_agent]
                 deny: [ask_user_question, exit_plan_mode]

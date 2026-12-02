@@ -27,13 +27,13 @@ function runConfig(listeners) {
   }, preset, () => preset)
 }
 
-test('absent integration immediately retains native compression even with a stale global verdict', async () => {
+test('absent integration disables native compression even with a stale global verdict', async () => {
   const { ctx, listeners } = createHost(anchor)
   globalThis[verdictKey] = 'active'
   await plugin.apply(ctx, plugin.Config({}))
   assert.ok(ctx.get('ppCompactionGate'))
-  assert.equal(runConfig(listeners), preset)
-  assert.equal((await ctx.get('powerpack').status()).compaction, 'native')
+  assert.deepEqual(runConfig(listeners).plugins[1].config.map(row => row.disabled), [true, true, undefined])
+  assert.equal((await ctx.get('powerpack').status()).compaction, 'billion-required')
 })
 
 test('upstream gate can become ready before the compactor verdict without racing preset startup', async () => {
@@ -67,12 +67,19 @@ test('active verdict arriving before upstream hook still waits for hook registra
   assert.ok(ctx.get('ppCompactionGate'))
 })
 
-test('disabled or completed-but-inactive compressor leaves native compaction mounted', async () => {
+test('disabled or completed-but-inactive compressor requires explicit fallback', async () => {
   for (const status of [{ disabled: true }, { fiber: { state: 2 } }]) {
     const native = { options: { name: 'billion-context' }, ...status }
     const { ctx, listeners } = createHost(anchor, { entries: [native], bundles: ['billion-context'] })
     await plugin.apply(ctx, plugin.Config({}))
     assert.ok(ctx.get('ppCompactionGate'))
-    assert.equal(runConfig(listeners), preset)
+    assert.deepEqual(runConfig(listeners).plugins[1].config.map(row => row.disabled), [true, true, undefined])
   }
+})
+
+test('explicit fallback retains native compaction when absent',async()=>{
+  const {ctx,listeners}=createHost(anchor)
+  await plugin.apply(ctx,plugin.Config({compaction:{fallbackToNative:true}}))
+  assert.deepEqual(runConfig(listeners).plugins[1].config.map(row=>row.disabled),[undefined,undefined,undefined])
+  assert.equal((await ctx.get('powerpack').status()).compaction,'native')
 })

@@ -4,8 +4,8 @@
       inject: [ppCompactionGate]
       config:
         id: pp-delegate
-        name: 编排与双轨委派
-        description: 并行只读探索与分区编码验证
+        name: 旧版双轨委派
+        description: 兼容 v0.1 委派；新工作请使用 pp-swarm-lite
         order: 23
         plugins:
           - id: agent-instructions
@@ -64,9 +64,9 @@
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
                 config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
+                  thresholdChars: 10240
+                  headChars: 5120
+                  tailChars: 1536
           - id: delegation
             name: 'cordis:group'
             group: true
@@ -95,7 +95,7 @@
                     const requireHost = process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext')?.installAnchor ?? baseUrl);
                     const config = { provider: 'spawn', toolName: 'subagent_explore' };
                     const { Config } = requireHost('@deepseek-ai/dsh-tool-subagent');
-                    if (Object.hasOwn(Config.dict, 'agentPreset')) return { ...config, agentPreset: 'pp-review' };
+                    if (Config?.dict && Object.hasOwn(Config.dict, 'agentPreset')) return { ...config, agentPreset: 'pp-review' };
                     return {
                       ...config,
                       backgroundMode: 'continuable',
@@ -132,11 +132,18 @@
             name: '@deepseek-ai/dsh-agent-tool-presentation'
             config:
               mode: ptc
+          - id: powerpack-runtime-tools
+            name: '@local/dsh-powerpack/runtime-tools'
+            config:
+              recall: false
+              ops: true
+              board: false
+              childBoard: false
           - id: powerpack-preset-kit
             name: '@local/dsh-powerpack/preset-kit'
             config:
               preset: pp-delegate
               section: >-
-                你是使用 {{model}} 的编排代理，负责架构、集成和最终验收。用 subagent_explore 并行勘察，用 subagent_worker 分派互不重叠的写入范围。同目标用 send_message 续接，仅在需要历史时 fork。
+                你是使用 {{model}} 的工程代理。多文件读取、结构化筛选、并行独立调用优先在单次 run_code 内完成，只返回路径、行号、状态和结论。按需读取专项 Skill。 200K 水位升高时按 context-cache-hygiene 使用 billion-context，缺失时不要擅自使用其他压缩。
               catalogFilter:
                 denyPrefixes: [team_, spawn_teammate, wait_agent]

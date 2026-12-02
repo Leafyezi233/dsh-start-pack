@@ -1,0 +1,36 @@
+---
+name: self-audit-gate
+description: "Verified delivery gate"
+whenToUse: "自审核验证证据与变更失效 / verified delivery"
+when_to_use: "自审核验证证据与变更失效 / verified delivery"
+---
+
+# Self-audit gate
+
+List changed files and the smallest commands that validate their behavior. Run relevant tests after the last modification; a failed or stale command does not satisfy the gate. Shell scripts can change files, so do not assume all successful commands are read-only verification.
+
+For swarm work, assign an independent read-only verifier after a writer finishes. Give the verifier the task contract, actual paths and observed command outcomes. Have it report `passed` or `changes_requested` based on evidence. A writer must not impersonate the verifier.
+
+If the host cannot prove verification, report the incomplete gate. Strict mode blocks completion; warning mode reports the outstanding risk; neither turns a missing check into a passing result.
+
+## Establish the revision to verify
+
+Collect the intended files and the smallest checks that cover them. Read-only inspections such as `git status --short` and `git diff --stat` help confirm the change set. Run the behavior check after the last modification. Examples include `node --test test/parser.test.mjs`, `pnpm test -- parser`, or `tsc --noEmit` when type validation is the stated requirement.
+
+If the check fails, keep the first useful error and exit status. Find the failing prerequisite or behavior, make the smallest correction, and rerun the check. Keep earlier successful evidence for unaffected checks. If a later edit changes a checked path, mark the earlier outcome stale even if the test command remains the same.
+
+## Work through the gate
+
+| Observation | Action |
+| --- | --- |
+| No modifications | Report the inspected paths and any checks run. |
+| Success on the current revision | Record the command, outcome, and which behavior it proved. |
+| A change landed while the test was running | Wait for the new revision to settle and run the check again. |
+| A native shell is unavailable | Record the host error. Keep independently verified results separate. |
+| A test reports zero matching cases | Fix the filter or run the intended suite before claiming coverage. |
+
+When the host requests verification at the end of a turn, resume the relevant check on the current revision. If a real prerequisite remains unavailable, report that specific gap. Changing the approval profile or making up a passing command does not provide evidence.
+
+## Independent review
+
+Give the verifier the intended behavior, exact write scope, and known tests. Ask it to read the actual diff, look for an affected call site outside the tested path, and compare the evidence to the revision it reviewed. For example, a parser change can pass its unit test while a CLI caller still supplies legacy input. The verifier can flag that with a source location and a small test case. Preserve failed, skipped and unrun checks as distinct results in the handoff.

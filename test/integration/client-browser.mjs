@@ -64,8 +64,18 @@ try {
   const page = await browser.newPage({ locale: "en-US" });
   page.setDefaultTimeout(15000);
   const browserErrors = [];
+  let idleStatusRequests = 0;
+  const countStatus = request => {
+    if (new URL(request.url()).pathname === "/api" && request.method() === "POST"
+      && request.postDataJSON()?.method === "powerpack/status") idleStatusRequests++;
+  };
+  page.on("request", countStatus);
   page.on("pageerror", (error) => browserErrors.push(error.message));
   await page.goto(authenticated.href);
+  // Leave the initial page mounted for more than one status refresh interval.
+  await new Promise(resolve => setTimeout(resolve, 3300));
+  page.off("request", countStatus);
+  assert.ok(idleStatusRequests <= 1, "Unopened SideChat polls global status");
   const plugins = page.getByRole("button", { name: /^(Plugins|插件)$/ });
   const notice = page.getByRole("dialog", { name: /Preview Notice|预览/ });
   const later = page.getByRole("dialog").getByRole("button", { name: /^(Configure later|稍后配置)$/ });
@@ -90,7 +100,7 @@ try {
   await clickThroughOnboarding(plugins);
 
   const card = page.locator('[data-plugin-item="powerpack"]');
-  await card.getByText(/(Native compression|原生压缩).*12/).waitFor();
+  await card.getByText(/(Install or activate billion-context|请安装或启用 billion-context).*7/).waitFor();
   const openPowerpack = card.getByRole("button");
   await clickThroughOnboarding(openPowerpack);
   const panel = page.locator('[data-plugin-item-detail="powerpack"]');
@@ -99,8 +109,17 @@ try {
     assert.equal(await panel.getByText(id, { exact: true }).count(), 1, id);
   }
 
-  const toggle = panel.getByRole("checkbox");
-  const ring = panel.getByRole("spinbutton");
+  if (typeof root.connection.createPeer === "function") {
+    const launcher = panel.getByRole("button", { name: /^(SideChat|伴生聊天)$/i });
+    await launcher.click();
+    const drawer = page.getByRole("dialog", { name: /^(SideChat|伴生聊天)$/i });
+    await drawer.waitFor();
+    await drawer.getByRole("button", { name: /^(Close|关闭)$/ }).click();
+    await drawer.waitFor({ state: "hidden" });
+  }
+
+  const toggle = panel.getByRole("checkbox").first();
+  const ring = panel.getByRole("spinbutton", { name: /Retained audit events|保留的审计事件数/ });
   assert.equal(await toggle.isChecked(), true);
   assert.equal(await ring.inputValue(), "200");
   await toggle.click();
@@ -114,7 +133,7 @@ try {
 
   await page.reload();
   await clickThroughOnboarding(plugins);
-  await card.getByText(/(Native compression|原生压缩).*12/).waitFor();
+  await card.getByText(/(Install or activate billion-context|请安装或启用 billion-context).*7/).waitFor();
   await clickThroughOnboarding(openPowerpack);
   await panel.getByText(/Legacy explore pin disabled|旧版探索只读限制已关闭/).waitFor();
   assert.equal(await toggle.isChecked(), false);
@@ -144,7 +163,7 @@ try {
   await permission.waitFor();
   assert.equal(await readFile(profilePatch, "utf-8"), beforeConfirmation);
   assert.deepEqual(browserErrors, []);
-  console.log("Powerpack Web UI passed: live status, five preset recommendations, persistent settings, and native risk confirmation.");
+  console.log("Powerpack Web UI passed: live status, preset recommendations, persistent settings, SideChat availability, and native risk confirmation.");
 } catch (error) {
   const details = error instanceof Error ? error.stack ?? error.message : String(error);
   throw new Error(token ? details.replaceAll(token, "[redacted]") : details);

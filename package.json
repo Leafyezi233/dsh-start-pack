@@ -1,7 +1,7 @@
 {
   "name": "@local/dsh-powerpack",
-  "version": "0.1.0",
-  "description": "Lightweight, cache-friendly capability and preset pack for DeepSeek Harness",
+  "version": "1.0.0-alpha.4",
+  "description": "Cache-friendly DSH powerpack with scoped swarms, continuity, and read-only SideChat",
   "type": "module",
   "icon": "./icon.svg",
   "main": "./lib/index.js",
@@ -12,7 +12,8 @@
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./presets/*.patch.yml": "./presets/*.patch.yml",
     "./package.json": "./package.json",
-    "./locale/*.json": "./locale/*.json"
+    "./locale/*.json": "./locale/*.json",
+    "./runtime-tools": "./lib/runtime-tools.js"
   },
   "dsh": {
     "bundle": {
@@ -23,7 +24,13 @@
         "./presets/pp-review.patch.yml",
         "./presets/pp-batch.patch.yml",
         "./presets/pp-delegate.patch.yml",
-        "./presets/pp-brief.patch.yml"
+        "./presets/pp-brief.patch.yml",
+        "./presets/pp-architect.patch.yml",
+        "./presets/pp-self-audit.patch.yml",
+        "./presets/pp-swarm-scout.patch.yml",
+        "./presets/pp-swarm-lite.patch.yml",
+        "./presets/pp-swarm-full.patch.yml",
+        "./presets/pp-swarm-auto.patch.yml"
       ]
     },
     "client": {
@@ -39,8 +46,10 @@
   },
   "scripts": {
     "build": "echo 'no build needed'",
-    "test": "node --test test/*.test.mjs",
-    "test:host": "node test/integration/dsh-profile.mjs"
+    "test": "npm run presets:check && node --test test/*.test.mjs",
+    "test:host": "node test/integration/dsh-profile.mjs",
+    "presets:write": "node scripts/sync-presets.mjs --write",
+    "presets:check": "node scripts/sync-presets.mjs --check"
   },
   "dependencies": {},
   "peerDependencies": {

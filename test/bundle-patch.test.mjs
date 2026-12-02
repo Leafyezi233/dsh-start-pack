@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
+import { presetNames as allPresets, syncPresets } from '../scripts/sync-presets.mjs';
 import test from 'node:test';
 import { parse } from 'yaml';
 
@@ -8,7 +9,7 @@ const read = (path) => readFile(new URL(path, root), 'utf8');
 // Loader expressions are checked as strings here and executed by the DSH profile smoke test.
 const loaderYaml = { customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: String }] };
 const manifest = JSON.parse(await read('package.json'));
-const presetNames = ['build', 'review', 'batch', 'delegate', 'brief'];
+const presetNames = allPresets.map(name=>name.slice(3));
 const patchPaths = ['./cordis.patch.yml', './fs-observation.patch.yml', ...presetNames.map((name) => `./presets/pp-${name}.patch.yml`)];
 
 function* configurationRows(rows) {
@@ -18,7 +19,7 @@ function* configurationRows(rows) {
   }
 }
 
-test('bundle manifest loads the host patch and all five preset patches in order', async () => {
+test('bundle manifest loads the host patch and all declared preset patches in order', async () => {
   assert.deepEqual(manifest.dependencies, {});
   assert.deepEqual(manifest.dsh.bundle.patch, patchPaths);
   const patches = await Promise.all(patchPaths.map(async (path) => parse(await read(path), loaderYaml)));
@@ -42,10 +43,12 @@ test('bundle manifest loads the host patch and all five preset patches in order'
 });
 
 test('all runtime JavaScript fits the bundle budget', async () => {
-  const runtimeFiles = ['lib/index.js', 'lib/preset-kit.js', 'lib/client.js'];
+  await syncPresets({ check: true });
+  const runtimeFiles = (await readdir(new URL('lib/',root))).filter(name=>name.endsWith('.js')).map(name=>'lib/'+name);
   const sources = await Promise.all(runtimeFiles.map(read));
   const bytes = sources.reduce((total, source) => total + Buffer.byteLength(source), 0);
-  assert.ok(bytes <= 30 * 1024, `runtime JavaScript exceeds the 30 KB limit (${bytes} bytes)`);
+  assert.ok(bytes <= 200 * 1024, `runtime JavaScript exceeds the 200 KB limit (${bytes} bytes)`);
+  for (const [index, file] of runtimeFiles.entries()) assert.ok(Buffer.byteLength(sources[index]) <= (file === 'lib/client.js' ? 80 : 40) * 1024, `module exceeds budget: ${file}`);
 });
 
 test('bilingual manifest metadata matches the DSH locale entries', async () => {

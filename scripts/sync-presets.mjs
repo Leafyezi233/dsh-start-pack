@@ -1,0 +1,138 @@
+import { readFile, writeFile, mkdir } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
+const BILI='acp_status, compress, decompress, search_context';
+const instructions=`          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+              instructionFileCandidates: [AGENTS.md, CLAUDE.md, MEMORY.md]
+              localInstructionFileCandidates: [AGENTS.local.md, CLAUDE.local.md, MEMORY.local.md]`;
+const shell=`          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'`;
+const plugin=(id,config='')=>`          - id: ${id}
+            name: '@deepseek-ai/dsh-${id}'${config?'\n            config:\n'+config:''}`;
+const fs=[plugin('tool-fs'),plugin('tool-fs-search','              sampleOverCapGlobResults: false')];
+const skills=[plugin('skill-filesystem'),plugin('tool-skill')];
+const goal=[plugin('command-goal'),plugin('tool-goal','              blockedAfterConsecutiveRounds: 3')];
+const planning=`          - id: planning
+            name: 'cordis:group'
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: >-
+                    Stay in plan mode. Inspect the workspace without editing it.
+                    Submit a complete plan with exit_plan_mode and wait for approval.`;
+function compaction(brief){return `          - id: compaction
+            name: 'cordis:group'
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: ${brief?4096:10240}
+                  headChars: ${brief?2048:5120}
+                  tailChars: ${brief?512:1536}`;}
+function readonlyDelegate(tool,board=false){return `              - id: tool-${tool.replaceAll('_','-')}
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config: !!js >-
+                  (() => {
+                    const requireHost = process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext')?.installAnchor ?? baseUrl);
+                    const config = { provider: 'spawn', toolName: '${tool}' };
+                    const { Config } = requireHost('@deepseek-ai/dsh-tool-subagent');
+                    if (Config?.dict && Object.hasOwn(Config.dict, 'agentPreset')) return { ...config, agentPreset: 'pp-review' };
+                    return {
+                      ...config,
+                      backgroundMode: 'continuable',
+                      persona: 'You are a Powerpack read-only exploration agent. Gather evidence and report findings.',
+                      toolFilter: { allow: ['read', 'glob', 'grep', 'skill', 'send_message'${board?", 'swarm_board'":''}] }
+                    };
+                  })()`;}
+function writer(tool,provider='spawn'){return `              - id: tool-${tool.replaceAll('_','-')}
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: ${provider}
+                  toolName: ${tool}
+                  backgroundMode: continuable`;}
+function delegation(roles,board=false,audit=false){return `          - id: delegation
+            name: 'cordis:group'
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+              - id: tool-subagent-list-agents
+                name: '@deepseek-ai/dsh-tool-subagent-control/list-agents'
+                disabled: !!js >-
+                  (() => {
+                    const requireHost = process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext')?.installAnchor ?? baseUrl);
+                    try {
+                      requireHost.resolve('@deepseek-ai/dsh-tool-subagent-control/list-agents');
+                      return false;
+                    } catch (error) {
+                      if (error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED' || error.code === 'MODULE_NOT_FOUND') return true;
+                      throw error;
+                    }
+                  })()
+${roles.map(role=>['explore','scout','verifier'].includes(role)?readonlyDelegate('subagent_'+role,board||(audit&&role==='verifier')):writer('subagent_'+role,role==='fork'?'fork':'spawn')).join('\n')}`;}
+export const definitions=[
+  {id:'build',name:'日常主力编码',description:'PTC 编码、验证和只读探索',roles:['explore'],planning:true,goal:true,todo:true,web:true,ask:true,recall:true,ops:true},
+  {id:'review',name:'只读审计与调研',description:'严格只读审查与调研',readonly:true,web:true,ask:true,childBoard:true},
+  {id:'batch',name:'无人值守批处理',description:'Goal 驱动的开发和验证循环',roles:['explore'],goal:true,todo:true,web:true,batch:true,recall:true},
+  {id:'delegate',name:'旧版双轨委派',description:'兼容 v0.1 委派；新工作请使用 pp-swarm-lite',roles:['explore','worker','fork'],planning:true,goal:true,todo:true,web:true,ask:true,ops:true,legacy:true},
+  {id:'brief',name:'极简高缓存',description:'保留常用开发与上下文工具',brief:true},
+  {id:'architect',name:'只读架构师',description:'架构勘察和 RFC',readonly:true,web:true,ask:true,planning:true,roles:['scout']},
+  {id:'self-audit',name:'自审核编码',description:'交付前验证最新修改',roles:['explore','verifier'],goal:true,planning:true,todo:true,web:true,ask:true,recall:true,ops:true,audit:true},
+  {id:'swarm-scout',name:'只读侦察蜂群',description:'并行只读侦察和任务板',readonly:true,roles:['scout'],web:true,ops:true,board:true},
+  {id:'swarm-lite',name:'双轨轻蜂群',description:'侦察与互斥写范围编码',roles:['scout','coder'],planning:true,goal:true,todo:true,web:true,ask:true,recall:true,ops:true,board:true},
+  {id:'swarm-full',name:'工程蜂群',description:'侦察、编码及独立验证',roles:['scout','coder','verifier','fork'],planning:true,goal:true,todo:true,web:true,ask:true,recall:true,ops:true,board:true,audit:true},
+  {id:'swarm-auto',name:'无人值守工程蜂群',description:'无人值守的 Goal 与验证闭环',roles:['scout','coder','verifier','fork'],goal:true,todo:true,web:true,batch:true,recall:true,ops:true,board:true,audit:true},
+];
+export const presetNames=definitions.map(d=>'pp-'+d.id);
+export function renderPreset(d,index){
+  const id='pp-'+d.id,rows=[instructions,...(!d.readonly?[shell]:[]),...fs,...(!d.readonly&&!d.brief?[plugin('tool-jobs')]:[]),...skills,...(d.goal?goal:[]),...(d.planning?[planning]:[]),compaction(d.brief),...(d.roles?[delegation(d.roles,d.board,d.audit)]:[]),...(d.ask?[plugin('tool-ask-user')]:[]),...(d.todo?[plugin('tool-todo','              allowParallelInProgress: true')]:[]),...(d.web?[plugin('tool-web','              fetch: true\n              searchTimeoutMs: 60000')]:[]),...(!d.brief?[`          - id: present\n            name: '@deepseek-ai/dsh-tool-present'`]:[]),plugin('agent-tool-presentation','              mode: '+(d.brief?'native':'ptc')).replace('id: agent-tool-presentation','id: tool-presentation')];
+  if(d.recall||d.ops||d.board||d.childBoard)rows.push(`          - id: powerpack-runtime-tools
+            name: '@local/dsh-powerpack/runtime-tools'
+            config:
+              recall: ${Boolean(d.recall)}
+              ops: ${Boolean(d.ops)}
+              board: ${Boolean(d.board)}
+              childBoard: ${Boolean(d.childBoard)}`);
+  let section=d.brief?'先读后改。保持改动最小。直接交付结论。':`你是使用 {{model}} 的${d.readonly?'只读':'工程'}代理。多文件读取、结构化筛选、并行独立调用优先在单次 run_code 内完成，只返回路径、行号、状态和结论。按需读取专项 Skill。`;
+  if(d.board)section+=' 先在 swarm_board 登记 DAG 和互斥写范围，assign 后用 [pp-task:任务ID] 开头的 description 派发对应角色。';
+  if(d.audit)section+=' 修改后运行验证；失败或无证据不得宣称完成。';
+  if(d.id==='self-audit')section+=' 独立 verifier 须通过 swarm_board.report 对 parent-verification 提交 passed 或 changes_requested；交付前等待核验结束。';
+  if(d.batch)section+=' 不向用户提问；连续三轮受阻则标记 blocked。';
+  if(d.board&&d.roles?.includes('coder'))section+=' 编码子代理可用 swarm_board 的 verify 动作在宿主只读沙箱内运行测试。';
+  if(d.readonly)section+=' 仅只读操作，拒绝提权。';
+  if(!d.brief)section+=' 200K 水位升高时按 context-cache-hygiene 使用 billion-context，缺失时不要擅自使用其他压缩。';
+  let kit=`          - id: powerpack-preset-kit
+            name: '@local/dsh-powerpack/preset-kit'
+            config:
+              preset: ${id}
+              section: >-
+                ${section}
+              catalogFilter:`;
+  if(d.readonly){const allow=['read','read_image','glob','grep','skill',...(d.web?['web_search','web_fetch']:[]),...(d.ask?['ask_user_question']:[]),...(d.planning?['exit_plan_mode']:[]),'present',...BILI.split(', '),...(d.roles?['subagent_scout']:[]),...(d.ops?['subagent_ops']:[]),...(d.board?['swarm_board']:[])];kit+=`\n                allow: [${allow.join(', ')}]\n                includePresetTools: true\n              denyGuard:\n                allow: [${allow.join(', ')}]\n                delegatedAllow: [read, glob, grep, skill, send_message${d.childBoard||d.board?', swarm_board':''}]\n                label: readonly-guard\n                readonlyTransport: true`;}
+  else if(d.brief)kit+=`\n                allow: [${BILI}]\n              stripPluginMessages: true`;
+  else {kit+='\n                denyPrefixes: [team_, spawn_teammate, wait_agent]';if(d.batch)kit+='\n                deny: [ask_user_question, exit_plan_mode]\n              denyGuard:\n                deny: [ask_user_question, exit_plan_mode]\n                label: batch-guard';}
+  rows.push(kit);
+  return `- insert:\n    - id: preset-${id}\n      name: '@deepseek-ai/dsh-agent-preset'\n      inject: [ppCompactionGate]\n      config:\n        id: ${id}\n        name: ${d.name}\n        description: ${d.description.replaceAll(';','；')}\n        order: ${20+index}\n        plugins:\n${rows.join('\n')}\n`;
+}
+export async function syncPresets({root=new URL('../',import.meta.url),check=false}={}){await mkdir(new URL('presets/',root),{recursive:true});for(const [i,d] of definitions.entries()){const file=new URL(`presets/pp-${d.id}.patch.yml`,root),expected=renderPreset(d,i);if(check){if(await readFile(file,'utf8')!==expected)throw new Error(`preset drift: ${d.id}; run npm run presets:write`);}else await writeFile(file,expected,'utf8');}}
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){if(!['--write','--check'].includes(process.argv[2]))throw new Error('Usage: sync-presets.mjs --write|--check');await syncPresets({check:process.argv[2]==='--check'});}

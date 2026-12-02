@@ -1,6 +1,6 @@
 en:
-  name: DSH Powerpack
-  description: Five workflow presets, twelve bundled skills, and a permission diagnostics panel for DeepSeek Harness.
+  name: "DSH Powerpack"
+  description: "Cache-friendly presets, scoped swarms, continuity, and read-only SideChat"
 zh:
-  name: DSH Powerpack 整合包
-  description: 五档工作预设、十二个内嵌技能与权限诊断面板，适用于 DeepSeek Harness。
+  name: "DSH Powerpack"
+  description: "高缓存预设、写范围蜂群、跨会话续接与只读伴生聊天"
