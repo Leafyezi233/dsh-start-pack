@@ -7,7 +7,7 @@ when_to_use: "分级蜂群 DAG 与写范围 / scoped swarm"
 
 # Scoped swarm orchestration
 
-Choose scout for read-only exploration, lite for independent coding partitions, full for independent verification, auto for unattended engineering. Keep dependency DAGs small and avoid overlapping directory/file scopes. Reserve a task using `swarm_board.assign` before invoking the matching native delegate; the draft adapter requires a description beginning `[pp-task:<id>]` so concurrent launches bind deterministically.
+Choose scout for read-only exploration, lite for independent coding partitions, full for independent verification, auto for unattended engineering. Keep dependency DAGs small and avoid overlapping directory/file scopes. Reserve a task with `swarm_board.assign` before spawning its delegate. Put the returned `spawnPrefix` anywhere in the description or on the prompt's first nonblank line when the description has no tag. Conflicting IDs are rejected.
 
 Writer scopes are canonical workspace paths. Use native file tools with absolute destinations. A leased writer uses native tool presentation to keep all file changes on the host’s scope-checked tool path. The parent begins in PTC. Planning writes switches it to native tools for the rest of that session. Let the planning program return before assigning a writer. Shared manifests and lockfiles belong to the parent, and arbitrary shell execution is denied in scoped children because it cannot prove file scope. Wait for confirmed termination before releasing an active lease. Use the bounded wait result to review each completed or idle child’s summary before assigning follow-up work. A cancellation request is not termination.
 
@@ -32,7 +32,7 @@ After that program returns, call the native tools in sequence. These are the arg
 ```js
 ({ action: "assign", taskId: "parser" });
 ({
-  description: "[pp-task:parser] Handle empty input",
+  description: "Handle empty input [pp-task:parser]",
   prompt: "Change only src/parser. Preserve existing parsing behavior. Record exact files and test outcomes.",
 });
 ```
@@ -41,7 +41,7 @@ Use the available delegation schema for optional background and model fields. Ch
 
 ## Verification inside a lease
 
-A live coder or fork writer can use the board to request a test check without broadening its native file-write scope.
+A live coder, fork writer or verifier can run a check with the board. Verifiers keep their native read-only policy and report their conclusion separately.
 
 ```js
 const check = await tools.swarm_board({

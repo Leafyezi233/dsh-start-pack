@@ -147,3 +147,8 @@
                 你是使用 {{model}} 的工程代理。多文件读取、结构化筛选、并行独立调用优先在单次 run_code 内完成，只返回路径、行号、状态和结论。按需读取专项 Skill。 200K 水位升高时按 context-cache-hygiene 使用 billion-context，缺失时不要擅自使用其他压缩。
               catalogFilter:
                 denyPrefixes: [team_, spawn_teammate, wait_agent]
+                delegatedDeny: [enter_plan_mode, exit_plan_mode, create_goal, update_goal, get_goal, goal_complete, ask_user_question, session_recall, subagent_ops, list_agents]
+                delegatedDenyPrefixes: [subagent_]
+              denyGuard:
+                delegatedDeny: [enter_plan_mode, exit_plan_mode, create_goal, update_goal, get_goal, goal_complete, ask_user_question, session_recall, subagent_ops, list_agents]
+                delegatedDenyPrefixes: [subagent_]

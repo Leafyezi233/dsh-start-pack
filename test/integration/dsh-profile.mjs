@@ -8,7 +8,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { listPresetTools } from '../../lib/preset-kit.js';
-import { verifyDelegation, verifySwarm } from './delegation.mjs';
+import { verifyDelegation, verifySelfAudit, verifySwarm } from './delegation.mjs';
 import { verifySideChatRpc } from './sidechat-rpc.mjs';
 
 const [installPrefix, packPath = fileURLToPath(new URL('../../', import.meta.url)), biliPath, biliMode = 'off']
@@ -254,8 +254,9 @@ try {
   const { shell: workerShell } = await verifyDelegation(root, fromHost, cwd);
   console.log(`Explore and worker sandbox separation passed. Worker shell check ${workerShell}.`);
 
-  await verifySwarm(root, fromHost, cwd);
-  console.log('Native swarm lifecycle, artifact sharing and independent verification passed.');
+  const swarmShell = await verifySwarm(root, fromHost, cwd);
+  const selfAuditShell = await verifySelfAudit(root, fromHost, cwd);
+  console.log(`Native verifier tools and reports passed. Read-only shell execution: swarm ${swarmShell}, self-audit ${selfAuditShell}.`);
 
   console.log(`DSH ${getDshRuntimeVersion()}: Web shell, all declared mounted presets, skills and permission switching with stable system prompt hashes, native edit observation, and compaction (${biliPath ? biliMode : 'absent'}) passed`);
 } finally {

@@ -22,8 +22,13 @@ let root;
 let browser;
 let token;
 let main;
+let other;
+let answerGate;
+let observedPrompt;
 let unregister;
 const mainId = randomUUID();
+const otherId = randomUUID();
+const drawerMode = process.env.POWERPACK_TEST_DRAWER;
 const reply = "Browser fixture verified the independent reply.";
 try {
   const { initializeProfileFromDefault, runProfile } =
@@ -40,6 +45,16 @@ try {
   const bundle = JSON.parse(await readFile(join(checkout, "package.json"), "utf-8"));
   for (const entry of ["package.json", ...bundle.files]) {
     await cp(join(checkout, entry), join(packPath, entry), { recursive: true });
+  }
+  if (drawerMode) {
+    // Force the plugin page's React slot, leaving its production renderer unchanged.
+    const client = join(packPath, bundle.exports["./client"]);
+    const source = await readFile(client, "utf8");
+    const nativeSlots = "if (typeof ctx.slots?.inject === 'function')";
+    const fallback = "ctx.effect(() => mountGlobalSideChatFallback(drawerProps), 'powerpack: global SideChat fallback');";
+    assert.ok(source.includes(nativeSlots) && source.includes(fallback));
+    const isolated = source.replace(nativeSlots, "if (false)");
+    await writeFile(client, drawerMode === "page" ? isolated.replace(fallback, "") : isolated);
   }
   const destination = join(profileDir, "node_modules", packName);
   await mkdir(dirname(destination), { recursive: true });
@@ -60,7 +75,10 @@ try {
     const { LlmAdapter } = await import(pathToFileURL(fromDsh.resolve("@deepseek-ai/dsh-llm")).href);
     const provider = "powerpack-browser-fixture";
     class Fixture extends LlmAdapter {
-      async *stream() {
+      async *stream({ messages }) {
+        observedPrompt = messages.filter(message => message.role === "user")
+          .flatMap(({ content }) => content).filter(({ type }) => type === "text").map(({ text }) => text).join("\n");
+        await answerGate?.promise;
         yield { type: "block-start", index: 0, blockType: "text" };
         yield { type: "text-delta", index: 0, text: reply };
         yield { type: "block-end", index: 0, block: { type: "text", text: reply } };
@@ -70,12 +88,14 @@ try {
     unregister = root.llm.registerAdapter([provider], new Fixture());
     const cwd = join(home, "project");
     await mkdir(cwd);
-    main = await root.agents.create({
-      sessionId: mainId,
+    const create = sessionId => root.agents.create({
+      sessionId,
       meta: { cwd, agentPreset: "pp-build" },
       agentOptions: { provider, model: "fixture" },
       setup: ctx => root.agentPresets.mount(ctx, "pp-build").then(() => undefined),
     });
+    main = await create(mainId);
+    other = await create(otherId);
     const audit = root.get("ppRuntime").audit;
     audit.record(mainId, "scope_conflict", "edit");
     audit.record(mainId, "audit_gate", "update_goal");
@@ -95,16 +115,23 @@ try {
   page.setDefaultTimeout(15000);
   const browserErrors = [];
   let idleStatusRequests = 0;
+  const sideRequests = [];
+  const methodOf = request => {
+    const pathname = new URL(request.url()).pathname;
+    if (request.method() !== "POST" || !pathname.startsWith("/api")) return;
+    return pathname === "/api" ? request.postDataJSON()?.method : pathname.slice("/api/".length);
+  };
   const countStatus = request => {
-    if (new URL(request.url()).pathname === "/api" && request.method() === "POST"
-      && request.postDataJSON()?.method === "powerpack/status") idleStatusRequests++;
+    const method = methodOf(request);
+    if (method === "powerpack/status") idleStatusRequests++;
+    if (method?.startsWith("powerpack/sidechat")) sideRequests.push(method);
   };
   page.on("request", countStatus);
   page.on("pageerror", (error) => browserErrors.push(error.message));
   await page.goto(authenticated.href);
   // Leave the initial page mounted for more than one status refresh interval.
   await new Promise(resolve => setTimeout(resolve, 3300));
-  page.off("request", countStatus);
+  assert.deepEqual(sideRequests, [], "The closed drawer sent a sidecar request");
   assert.ok(idleStatusRequests <= 1, "Unopened SideChat polls global status");
   const plugins = page.getByRole("button", { name: /^(Plugins|插件)$/ });
   const notice = page.getByRole("dialog", { name: /Preview Notice|预览/ });
@@ -135,13 +162,21 @@ try {
   await clickThroughOnboarding(openPowerpack);
   const panel = page.locator('[data-plugin-item-detail="powerpack"]');
   await panel.getByText(/Permission and sandbox audit|权限与沙箱审计/).waitFor();
-  for (const id of ["pp-build", "pp-review", "pp-batch", "pp-delegate", "pp-brief"]) {
-    assert.equal(await panel.locator('dl').getByText(id, { exact: true }).count(), 1, id);
-  }
+  const primary = ["pp-brief", "pp-build", "pp-review", "pp-swarm-full"];
+  const advanced = ["pp-architect", "pp-self-audit", "pp-batch", "pp-swarm-scout", "pp-swarm-lite", "pp-swarm-auto", "pp-delegate"];
+  for (const id of [...primary, ...advanced])
+    assert.equal(await panel.getByText(id, { exact: true }).count(), 1, id);
+  for (const id of primary) assert.equal(await panel.getByText(id, { exact: true }).isVisible(), true);
+  for (const id of advanced) assert.equal(await panel.getByText(id, { exact: true }).isVisible(), false);
+  const more = panel.locator("summary").filter({ hasText: /Specialized and advanced presets|更多专项与进阶预设/ });
+  await more.click();
+  for (const id of advanced) await panel.getByText(id, { exact: true }).waitFor();
+  await more.click();
+
 
   if (main) {
     const policyAudit = panel.getByRole("heading", { name: "Powerpack policy audit" }).locator("..");
-    const filter = policyAudit.getByRole("combobox", { name: "Powerpack policy audit" });
+    const filter = panel.getByRole("combobox", { name: "All audit categories" });
     await filter.selectOption("scope_conflict");
     await policyAudit.getByRole("listitem").filter({ hasText: "edit" }).waitFor();
     assert.equal(await policyAudit.getByRole("listitem").count(), 1);
@@ -150,12 +185,46 @@ try {
     await launcher.click();
     const drawer = page.getByRole("dialog", { name: /^(SideChat|伴生聊天)$/i });
     await drawer.waitFor();
-    await drawer.getByRole("button", { name: /^(Current progress|当前进度)$/ }).click();
+    if (drawerMode === "page") assert.equal(await panel.getByRole("dialog", { name: /^(SideChat|伴生聊天)$/i }).count(), 1);
+    else if (drawerMode === "dom") assert.equal(await page.locator('[data-powerpack-sidechat="fallback"]').getByRole("dialog").isVisible(), true);
+    const selector = drawer.getByRole("combobox", { name: /Main session|主会话/ });
+    await selector.selectOption(mainId);
+    await drawer.getByRole("log").getByText(/Choose a shortcut|点上方芯片/).waitFor();
+    const steer = drawer.getByRole("button", { name: /Draft steer prompt|提炼纠偏指令/ });
+    answerGate = Promise.withResolvers();
+    await steer.click();
+    await drawer.getByRole("status").getByText(/Answering|回答中/).waitFor();
+    assert.equal(await steer.isDisabled(), true);
+    assert.equal(await selector.isDisabled(), true);
+    answerGate.resolve();
     await drawer.getByRole("log").getByText(reply).waitFor();
+    assert.match(observedPrompt, /draft a concise 2-4 line steering instruction|提炼 2-4 行可直接粘贴/);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    await drawer.getByRole("button", { name: /Copy as instruction|复制为给主会话/ }).click();
+    const copy = drawer.getByRole("button", { name: /Copy as instruction|复制为给主会话/ });
+    await copy.click();
+    await drawer.getByRole("button", { name: /✓ Copied|✓ 已复制/ }).waitFor();
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /independent reply/);
+    await copy.waitFor();
+    await page.evaluate(() => {
+      Object.defineProperty(navigator.clipboard, "writeText", { value: () => Promise.reject(new Error("closed")) });
+    });
+    await copy.click();
+    await drawer.getByRole("alert").getByText(/Clipboard unavailable|剪贴板不可用/).waitFor();
+    await selector.selectOption(otherId);
+    assert.equal(await drawer.getByRole("log").getByText(reply).count(), 0);
+    await drawer.getByRole("log").getByText(/Choose a shortcut|点上方芯片/).waitFor();
+    const input = drawer.getByRole("textbox", { name: /Ask about the main session|询问主会话现状/ });
+    await input.fill("Enter key verification");
+    await input.press("Enter");
+    await drawer.getByRole("log").getByText(reply).waitFor();
+    assert.match(observedPrompt, /Enter key verification/);
+    const closing = page.waitForResponse(response => methodOf(response.request()) === "powerpack/sidechatClose");
+    await drawer.getByRole("button", { name: /^(Close|关闭)$/ }).press("Escape");
+    await drawer.waitFor({ state: "hidden" });
+    assert.ok((await closing).ok());
+    assert.ok(sideRequests.filter(method => method === "powerpack/sidechatClose").length >= 2);
     assert.equal(main.agent.session.ownEvents().length, initialEvents);
+    await launcher.click();
     await drawer.getByRole("button", { name: /^(Close|关闭)$/ }).click();
     await drawer.waitFor({ state: "hidden" });
   }
@@ -167,9 +236,20 @@ try {
   await toggle.click();
   await panel.getByText(/Legacy explore pin disabled|旧版探索只读限制已关闭/).waitFor();
 
+  const advancedSettings = panel.locator("summary").filter({ hasText: /Advanced settings|高级设置/ });
+  const warnRatio = panel.getByRole("spinbutton", { name: /Warning ratio|预警比例/ });
+  assert.equal(await warnRatio.count(), 0);
+  await advancedSettings.click();
+  await warnRatio.fill("0.95");
+  await warnRatio.press("Enter");
+  await panel.getByRole("alert").getByText(/warning ratio must|预警比例必须/).waitFor();
+  assert.equal(await warnRatio.inputValue(), "0.75");
+  await advancedSettings.click();
+
   await ring.fill("25");
   await ring.press("Enter");
   await panel.locator('input[type="number"][value="25"]:enabled').waitFor();
+  await panel.getByRole("status").getByText(/✓ Saved|✓ 已保存/).waitFor();
   const profilePatch = join(profileDir, "cordis.patch.yml");
   assert.match(await readFile(profilePatch, "utf-8"), /auditRingSize: 25/);
 
@@ -212,6 +292,8 @@ try {
 } finally {
   try {
     await browser?.close();
+    answerGate?.resolve();
+    await other?.dispose();
     await main?.dispose();
     unregister?.();
     await root?.fiber.dispose();

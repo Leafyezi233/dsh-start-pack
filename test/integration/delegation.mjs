@@ -143,6 +143,9 @@ export async function verifyDelegation(root, fromHost, cwd) {
     assert.ok(explore?.tools.has('read'), 'Explore missing its native read-only sandbox or read tool');
     assert.ok(!explore.tools.has('edit'), 'Explore exposes native edit');
     assert.ok(worker?.tools.has('edit'), 'Worker missing its native workspace-write sandbox or edit tool');
+    for (const name of ['create_goal', 'ask_user_question', 'subagent_worker', 'subagent_ops', 'list_agents']) {
+      assert.ok(!worker.tools.has(name), `Delegated worker exposes ${name}`);
+    }
     assert.ok(observations.every(child => child.approval === 'never'));
     assert.ok(calls.some(call => call.scenario === 'pp-fixture:explore'),
       `Explore model route did not run: ${JSON.stringify({ scenarios: calls.map(call => call.scenario), results: parent.results.map(result => result.content) })}`);
@@ -169,6 +172,21 @@ export async function verifyDelegation(root, fromHost, cwd) {
     }
   }
 }
+
+function assertVerifierShell(result) {
+  assert.ok(result, 'The verifier did not call swarm_board.verify');
+  const diagnostic = JSON.stringify(result.content);
+  if (!result.isError && result.value?.ok) {
+    assert.equal(result.value.exitCode, 0);
+    assert.match(result.value.stdout, /read-only verification fixture/);
+    return 'passed';
+  }
+  assert.match(diagnostic, /no sandbox backend is usable on this host|bwrap:.*(?:permitted|namespace)/i);
+  return 'unavailable';
+}
+
+const verifyCommand = 'node --test verifier.test.cjs';
+const verifierSource = "require('node:test')('read-only verification fixture', () => require('node:assert/strict').equal(2 * 3, 6));\n";
 
 export async function verifySwarm(root, fromHost, cwd) {
   const { LlmAdapter } = await fromHost('@deepseek-ai/dsh-llm');
@@ -198,6 +216,7 @@ export async function verifySwarm(root, fromHost, cwd) {
   const hasText = (result, text) => transcript(result?.content ?? []).includes(text);
 
   await mkdir(workspace);
+  await writeFile(join(workspace, 'verifier.test.cjs'), verifierSource);
 
   class SwarmFixture extends LlmAdapter {
     async *stream(options) {
@@ -228,16 +247,20 @@ export async function verifySwarm(root, fromHost, cwd) {
       }
       if (task === 'verify') {
         if (results.length === 0) {
+          yield* toolCalls([board('verify', { command: verifyCommand })]);
+          return;
+        }
+        if (results.length === 1) {
           yield* toolCalls([read(first), read(second)]);
           return;
         }
-        if (results.length === 2 && results.every(result => !result.isError) &&
-            hasText(results[0], artifact.first) && hasText(results[1], artifact.second)) {
+        if (results.length === 3 && results.slice(1).every(result => !result.isError) &&
+            hasText(results[1], artifact.first) && hasText(results[2], artifact.second)) {
           yield* toolCalls([report('first', 'passed'), report('second', 'passed')]);
           return;
         }
       }
-      if (task === 'verify' && results.length === 4) {
+      if (task === 'verify' && results.length === 5) {
         verifierReported.resolve();
         await releaseVerifier.promise;
       }
@@ -326,7 +349,7 @@ export async function verifySwarm(root, fromHost, cwd) {
 
     const assign = taskId => run(board('assign', { taskId }));
     const spawn = (taskId, role) => run([`subagent_${role}`, {
-      description: `[pp-task:${taskId}] Fixture ${role}`,
+      description: `Fixture ${role} [pp-task:${taskId}]`,
       prompt: `pp-swarm-fixture:${taskId}`,
       ...(legacy && { run_in_background: false }),
     }]);
@@ -350,7 +373,7 @@ export async function verifySwarm(root, fromHost, cwd) {
     await waitFor('scout');
     assert.deepEqual(await run(getArtifact), artifact);
 
-    await assign('first');
+    assert.equal((await assign('first')).spawnPrefix, '[pp-task:first]');
     await assign('second');
     const assigned = await run(board('status'));
     assert.deepEqual(assigned.leases.map(lease => lease.taskId).sort(), ['first', 'second']);
@@ -360,7 +383,7 @@ export async function verifySwarm(root, fromHost, cwd) {
     await Promise.all([waitFor('first'), waitFor('second')]);
     const attempt = resultsByTask.get('first').find(({ name, args }) => name === 'write' && args.file_path === second);
     assert.equal(attempt?.result.isError, true, 'the first coder wrote outside its lease');
-    assert.match(transcript(attempt.result.content), /write outside active lease/);
+    assert.match(transcript(attempt.result.content), /write outside lease.*first.*allowed: first\.txt/);
     assert.equal(await readFile(first, 'utf8'), artifact.first);
     assert.equal(await readFile(second, 'utf8'), artifact.second);
 
@@ -384,13 +407,15 @@ export async function verifySwarm(root, fromHost, cwd) {
       assert.ok(pending.tasks.filter(task => task.role === 'coder').every(task => task.verified === false));
       const rejected = await call(board('finalize'));
       assert.equal(rejected.isError, true);
-      assert.match(transcript(rejected.content), /incomplete swarm|unverified swarm tasks/);
+      assert.match(transcript(rejected.content), /unverified revision/);
     } finally {
       clearTimeout(barrierTimer);
       releaseVerifier.resolve();
       await verifier;
     }
     await waitFor('verify');
+    const verifiedWithShell = resultsByTask.get('verify').find(({ name, args }) => name === 'swarm_board' && args.action === 'verify');
+    const shell = assertVerifierShell(verifiedWithShell?.result);
 
     assert.equal(resultsByTask.get('verify').filter(({ name, args, result }) =>
       name === 'swarm_board' && args.action === 'report' && !result.isError).length, 2);
@@ -405,6 +430,8 @@ export async function verifySwarm(root, fromHost, cwd) {
     assert.ok(done.tasks.every(task => task.status === 'completed'));
     assert.ok(done.tasks.filter(task => task.role === 'coder').every(task => task.verified));
     assert.deepEqual(await run(board('finalize')), done);
+    assert.deepEqual(done.tasks.filter(task => task.role === 'coder').map(task => [task.revision, task.modifiedFiles]),
+      assigned.tasks.filter(task => task.role === 'coder').map(task => [task.revision + 1, [task.id + '.txt']]));
     await run(board('plan', { tasks: [
       { id: 'overlap-a', role: 'coder', writeScopes: [first] },
       { id: 'overlap-b', role: 'coder', writeScopes: [first] },
@@ -415,6 +442,7 @@ export async function verifySwarm(root, fromHost, cwd) {
     assert.match(transcript(rejectedOverlap.content), /scope_conflict/);
     await run(board('release', { taskId: 'overlap-a' }));
     console.log('Independent review: provisional verifier receipts, pre-end finalization denial, and native overlap assignment rejection passed.');
+    return shell;
   } finally {
     try {
       await handle?.dispose();
@@ -424,5 +452,83 @@ export async function verifySwarm(root, fromHost, cwd) {
       unlistenCreated();
       unregister();
     }
+  }
+}
+
+export async function verifySelfAudit(root, fromHost, cwd) {
+  const { LlmAdapter } = await fromHost('@deepseek-ai/dsh-llm');
+  const { legacy, use: useNative } = await nativeTransport(root, fromHost);
+  const runtime = root.get('ppRuntime');
+  const sessionId = randomUUID();
+  const provider = `powerpack-verifier-${sessionId}`;
+  const workspace = join(cwd, 'self-audit');
+  await mkdir(workspace);
+  await writeFile(join(workspace, 'verifier.test.cjs'), verifierSource);
+
+  const results = [];
+  const end = Promise.withResolvers();
+  let verifier;
+  class VerifierFixture extends LlmAdapter {
+    async *stream({ messages }) {
+      const calls = messages.filter(message => message.role === 'tool');
+      if (!calls.length) {
+        yield* toolCalls([['swarm_board', { action: 'verify', command: verifyCommand }]]);
+      } else if (calls.length === 1) {
+        // The smoke checks report separately, including on a host with no sandbox backend.
+        yield* toolCalls([['swarm_board', { action: 'report', taskId: 'parent-verification', result: 'changes_requested' }]]);
+      } else {
+        yield* textReply('Verifier recorded the fixture review.');
+      }
+    }
+  }
+  const unregister = root.llm.registerAdapter([provider], new VerifierFixture());
+  const unlistenCreated = root.on('agent/created', ({ agent }) => {
+    if (agent.session.header.parentSession !== sessionId) return;
+    verifier = agent;
+    useNative(agent.ctx.tools, agent);
+    assert.equal(root.sandboxPolicy.resolve({ session: agent.session }).mode, 'read-only');
+  }, { global: true });
+  const unlistenResult = root.on('tools/result', (exec, result) => {
+    if (exec.agent === verifier && exec.name === 'swarm_board') results.push([exec.arguments.action, result]);
+  }, { global: true });
+  const unlistenEnd = root.on('subagent/end', info => {
+    if (info.id === verifier?.session.id) end.resolve(info.stopReason);
+  }, { global: true });
+
+  let handle, timer;
+  try {
+    handle = await root.agents.create({
+      sessionId,
+      agentOptions: { provider, model: 'fixture' },
+      meta: { cwd: workspace, agentPreset: 'pp-self-audit' },
+      setup: context => root.agentPresets.mount(context, 'pp-self-audit').then(() => undefined),
+    });
+    const { agent } = handle;
+    useNative(agent.ctx.tools, agent);
+    root.permissionPresets.set(agent.session, 'workspace-write');
+    runtime.beforeTool({ agent, name: 'edit', arguments: { file_path: 'verifier.test.cjs' } });
+    const signal = AbortSignal.timeout(8000);
+    const args = { description: 'Verify the latest revision', prompt: 'Check the fixture.', ...(legacy && { run_in_background: false }) };
+    const name = 'subagent_verifier', id = randomUUID();
+    const tools = agent.ctx.tools;
+    const result = legacy
+      ? await tools.execute({ name, arguments: args, callId: id, signal, agent })
+      : (await tools.execute({ calls: [{ type: 'tool-call', name, arguments: JSON.stringify(args), id }], signal, agent })).results[0].result;
+    assert.equal(result.isError, false, JSON.stringify(result.content));
+    assert.equal(await Promise.race([
+      end.promise,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Independent verifier did not finish')), 8000); }),
+    ]), 'completed');
+    assert.deepEqual(results.map(([action]) => action), ['verify', 'report']);
+    assert.equal(results[1][1].isError, false, JSON.stringify(results[1][1].content));
+    assert.match(runtime.completionIssue(agent), /unverified revision \(dirty: verifier\.test\.cjs/);
+    return assertVerifierShell(results[0][1]);
+  } finally {
+    clearTimeout(timer);
+    unlistenEnd();
+    unlistenResult();
+    unlistenCreated();
+    unregister();
+    await handle?.dispose();
   }
 }
