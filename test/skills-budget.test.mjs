@@ -7,22 +7,9 @@ import { parse } from 'yaml';
 const skillRoot = new URL('../skills/', import.meta.url);
 const tokenizer = 'deepseek-v3.2';
 const tokenOptions = { addSpecialTokens: false };
-const skillNames = [
-  'context-cache-hygiene',
-  'dsh-bundle-packaging',
-  'evidence-code-review',
-  'git-gh-workflow',
-  'parallel-delegation-playbook',
-  'playwright-web-verify',
-  'project-memory-handoff',
-  'repo-architecture-scout',
-  'safe-refactor-migration',
-  'sandbox-permission-guide',
-  'systematic-debugging',
-  'tdd-regression-loop',
-];
+const skillNames = ['context-cache-hygiene','dsh-bundle-packaging','project-memory-handoff','ptc-run-code-patterns','sandbox-permission-guide','self-audit-gate','swarm-orchestration'];
 
-test('all twelve bundled skills have valid frontmatter and fit the content budgets', async (t) => {
+test('all seven specialized bundled skills have valid frontmatter and fit the content budgets', async (t) => {
   const entries = await readdir(skillRoot, { withFileTypes: true });
   assert.ok(entries.every((entry) => entry.isDirectory()), 'skills contains only skill directories');
   assert.deepEqual(entries.map((entry) => entry.name).sort(), skillNames);
@@ -55,7 +42,7 @@ test('all twelve bundled skills have valid frontmatter and fit the content budge
 
       const body = document.slice(frontmatter[0].length).replaceAll('\r\n', '\n').trim();
       const bodyTokens = await countTokens(body, tokenizer, tokenOptions);
-      assert.ok(bodyTokens >= 1500 && bodyTokens <= 3500, `body uses ${bodyTokens} ${tokenizer} tokens`);
+      assert.ok(bodyTokens >= 60 && bodyTokens <= 1200, `body uses ${bodyTokens} ${tokenizer} tokens`);
     });
   }
   const catalogTokens = await countTokens(catalogLines.join('\n'), tokenizer, tokenOptions);

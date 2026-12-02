@@ -1,62 +1,72 @@
-# DSH Powerpack
+# DSH Powerpack v1
 
-[中文](#中文) · [English](#english)
+A zero-build, zero-third-party-runtime-dependency capability pack for DeepSeek Harness (DSH) 0.2.x / Node.js 24. This alpha is a development preview: use a disposable workspace until native-host acceptance is complete. See [V1-IMPLEMENTATION.md](V1-IMPLEMENTATION.md) for the exact implementation status and limitations.
 
-## 中文
+中文说明见下方。The plugin uses DSH's own tools, permission policies, sandbox and session lifecycle, not a substitute filesystem or sandbox.
 
-DSH Powerpack 为 DeepSeek Harness 提供五档工作预设、十二个按需加载的技能和权限诊断面板。宿主提供工具、权限、审批和沙箱。安装后在新会话中选择预设，并用 `/permission` 选择对应权限。
+## Presets
 
-| 预设 | 工作方式 | 推荐权限 |
-| --- | --- | --- |
-| `pp-build` | 日常编码和验证，支持只读勘察子代理 | `workspace-write` |
-| `pp-review` | 只读审查和资料调研 | `read-only` 或 `readonly-batch` |
-| `pp-batch` | 无人值守的编码、测试与目标推进 | `workspace-batch` |
-| `pp-delegate` | 并行只读勘察，按不重叠的写入范围委派工作 | `workspace-write` |
-| `pp-brief` | 精简工具目录，适合短任务和稳定前缀 | 按需，通常用 `workspace-write` |
+| Preset | Transport | Recommended permission | Purpose |
+|---|---|---|---|
+| `pp-build` | PTC | workspace-write | Daily development and read-only exploration |
+| `pp-review` | PTC | read-only / readonly-batch | Strict read-only review |
+| `pp-architect` | PTC | read-only | Architecture exploration and planning |
+| `pp-self-audit` | PTC | workspace-write | Revision-bound verification |
+| `pp-batch` | PTC | workspace-batch | Unattended Goal-driven work |
+| `pp-brief` | native | workspace-write | Minimal catalog and stable context |
+| `pp-swarm-scout` | PTC | readonly-batch | Up to six scouts |
+| `pp-swarm-lite` | PTC | workspace-write | Up to three scouts and two coders |
+| `pp-swarm-full` | PTC | workspace-write | Up to four scouts, three coders and two verifiers |
+| `pp-swarm-auto` | PTC | workspace-batch | Full swarm with unattended Goal loop |
 
-在 DSH CLI 的 Web profile 中，可从本地检出的包安装。将路径换成实际位置，并确保 `pnpm` 在 PATH 中。首次安装可选择一个独立 profile 验证配置和权限。
+`pp-delegate` remains a v0.1 compatibility preset; prefer `pp-swarm-lite`. The numeric configuration ceilings further limit the per-preset quotas. In PTC, use `run_code` for bounded parallel reads and compact evidence, not raw log dumps.
 
-```sh
-dsh plugin --profile web add 'link:/absolute/path/to/dsh-start-pack'
-dsh --profile web
-```
+## Install / develop
 
-在 DSH Desktop 中，先打开应用以初始化 profile，再用桌面版提供的插件管理入口安装本地包。插件详情页可查看压缩仲裁、技能数和最近的权限及沙箱事件。审计窗口驻留在本次宿主进程中。用户及项目同名技能优先于内嵌技能。
-
-`pp-review` 的 PTC 仅在当前会话使用 OS 只读沙箱时可执行。请为该会话选择 `read-only` 或 `readonly-batch`。新版 DSH 通过宿主的子代理预设选择接口，让 `subagent_explore` 使用 `pp-review`。控制台中的可选 Explore 开关只影响旧式委派的附加降权，`pp-review` 子会话始终使用只读沙箱。包内补丁启用原生先读后改门禁，同时保留 profile 自有覆盖的优先级。
-
-## English
-
-Powerpack adds five workflow presets, twelve on-demand skills, and a permission diagnostics panel. It uses the host's filesystem, approval policy, sandbox and permissions. Choose a preset when starting a session and use `/permission` to select the corresponding permission profile from the table above.
-
-Install the local checkout into the CLI web profile with `dsh plugin --profile web add 'link:/absolute/path/to/dsh-start-pack'` and start it with `dsh --profile web`. The CLI plugin manager requires `pnpm` on PATH. In Desktop, initialize its profile by opening the application and use the installation's plugin manager.
-
-### Development
-
-Use Node.js 24 for development and tests. The bundle requires no compilation and ships with no runtime dependencies. The test-only YAML parser validates the patch files, and the pinned DeepSeek-V3.2 tokenizer measures the skill budgets. The DSH host provides the peer packages.
+Use an authorized checkout, Node.js 24, and a DSH 0.2.x profile with its required host packages. Register/link this package through the deployment's native DSH bundle installer, including its declared patches. Do not add a local filesystem provider or bypass native sandbox configuration. The baseline packaging workflow uses `npm pack` to inspect the installable bundle.
 
 ```sh
-npm ci --legacy-peer-deps
+npm ci
+npm run presets:check
 npm test
-npm run build
+npm run test:host
 npm pack --dry-run
 ```
 
-Run the profile integration test against a separate CLI install. It creates an isolated Web profile, links the bundle and starts a loopback listener on an ephemeral port.
+`npm run presets:write` regenerates the YAML from `scripts/sync-presets.mjs`; do not edit the generated YAML individually. The frontend is a classic script loaded by `window.__ModuleLoader__`, importing only React and its JSX runtime.
 
-```sh
-npm install --prefix /tmp/powerpack-dsh --no-audit --no-fund @deepseek-ai/dsh@0.2.0-rc.2
-npm run test:host -- /tmp/powerpack-dsh
-```
+## Context and continuity
 
-An optional third argument after the DSH installation prefix and bundle directory selects an installed `billion-context` bundle. Pass `off` or `active` as the fourth argument to check the arbitration path. The active probe runs the real upstream plugin with a local manifest fixture. It checks compaction registration without sending a model request.
+The default 200,000-token budget warns at 75% and checkpoints at 82%. The plugin prefers `billion-context`, retaining `acp_status`, `compress`, `decompress`, and `search_context` when the host exposes them. Missing tools are surfaced in the dashboard. Native compression is disabled unless explicitly enabled as a fallback when billion-context is absent. Loader changes are probed at status/composition boundaries; a previously mounted native compressor may require recompose or a new session. These settings are not a hard model context limit, and no compression savings are promised without measuring the actual host.
 
-The profile probe also exercises both delegation tracks through a scripted model adapter. The worker runs its Node test when the host shell sandbox is usable. A host with no usable shell sandbox is checked for denial and reported as unavailable.
+`/pp-status` reports context, verification and capabilities; `/pp-swarm` displays the task board; `/pp-audit` lists recent guard events; `/pp-handoff` saves a project checkpoint; `/pp-resume` lists or injects a selected handoff. `session_recall` provides a scoped read-only list/get/search operation in configured presets. Project checkpoints live outside the workspace under `$DSH_HOME/powerpack/checkpoints` by default, retain up to 20 sessions per project, and contain bounded redacted evidence, not raw transcripts. `/pp-handoff --memory` additionally attempts a native version-checked update to an ignored, untracked `MEMORY.local.md` when the workspace has write permission. Unknown credentials may evade pattern redaction; never put secrets into shared artifacts or handoff notes.
 
-The optional browser check uses a separate Playwright installation and can accept a local Chromium executable.
+## Swarms and verification
 
-```sh
-node test/integration/client-browser.mjs /tmp/powerpack-dsh /path/to/playwright-install /path/to/chromium
-```
+1. `swarm_board.plan` records a DAG with role, dependencies, and nonoverlapping write scopes.
+2. `swarm_board.assign` reserves a task; spawn with `[pp-task:<id>]` at the start of the description. The runtime atomically claims and binds the reservation.
+3. Scouts share compact artifacts via `artifact_put` / `artifact_get`. Coders use native scoped file operations, not arbitrary shell. `subagent_ops.wait` is a bounded barrier; `inspect`, `cancel`, `broadcast` are ownership checked.
+4. A verifier depends on the corresponding completed coder task and reports `passed` or `changes_requested`. Pass is provisional until native successful termination, and a subsequent overlapping write invalidates evidence.
+5. Strict `finalize` / Goal completion requires completed, verified tasks. In self-audit presets, a native Stop hook steers at most three continuations and leaves an explicit blocked status if verification is missing. It cannot retract already-streamed text or guarantee the host will suppress an unverified final reply.
 
-For desktop acceptance, use an isolated profile or get approval before modifying an existing one. Confirm the plugin panel loads, switch through all five presets and both batch permissions, and verify the native high-risk confirmation. Compare child sandbox modes and the edit-before-read behavior. Measure cache performance in a real session with at least 15 turns per measured preset, in `pp-build` and `pp-brief`, including a compaction and a permission switch. In `/acp-cache`, check for a prefix hit rate of at least 95% and a compaction recomputation cost of at most 2%. Confirm that the system prompt has the same SHA-256 before and after the permission switch.
+Task, artifact and lease snapshots use a native session-log projection when supported, with an atomic outside-workspace journal fallback. Replayed write leases are quarantined: no recovered lease grants write authority. Do not force-release an orphaned writer without confirmed native termination. A new clean session plus the project handoff is the conservative recovery path if ownership cannot be proved.
+
+Native sandbox policy is the security boundary. Protected-path checks prevent common accidental edits and detect obvious literal protected paths in shell commands. General shell/interpreter programs cannot be proved safe by string inspection; scoped writers cannot use shell, and untrusted projects should be tested in disposable native sandboxes. The guard is not a substitute for OS sandbox enforcement.
+
+## SideChat and settings
+
+Open SideChat from the plugin page or global launcher. Choose an active main session, ask about progress/errors/risk, and optionally copy the advisor's reply for manual use. It creates a separate read-only agent, requires authenticated owner RPC and native `approval: never`, mirrors compact progress and live text, and never writes main-session messages or modifies the main prompt. Missing host capabilities fail closed. Closing disposes the companion; idle companions expire after 15 minutes.
+
+Settings are grouped by compression, features, guardrails and swarm quotas. Native restrictions are refreshed at safe request boundaries for already-mounted tools. Enabling a plugin that was omitted at initial composition requires a new session or supported native recompose. Memory/project instructions are composition-time filters; permission switches do not intentionally rewrite static Powerpack contract text.
+
+## 中文说明
+
+Powerpack 面向 DSH 0.2.x、Node.js 24，提供十档工作预设（外加旧版 `pp-delegate` 兼容入口）、200K 上下文水位、分级护栏、蜂群任务板和只读 SideChat。除 `pp-brief` 外均使用 PTC；运行时不引入第三方依赖，也不替代宿主文件系统或沙箱。
+
+- 默认优先 `billion-context`：150K 预警、164K 自动检查点，原生兜底需明确开启。工具缺失时面板显示，不能把未知遥测当成真实数值。
+- 蜂群先登记 DAG，再签发互斥写范围。核验报告等待正常退出才确认；重叠修改会使核验失效。日志恢复后的租约默认隔离，只有宿主确认终止后才可安全回收。
+- `/pp-handoff` 和 `/pp-resume` 跨会话交接，`session_recall` 按需查看；检查点仅提取限量、脱敏的事实与显式决策，不写入静态提示词，也不保存完整对话。
+- SideChat 为独立只读伴生会话，只接受已认证 owner，关闭时释放，15 分钟空闲回收；不向主会话自动发送任何内容。
+- 设置页支持预算、比例、并发上限、护栏档位与功能开关。已挂载工具在请求边界动态裁剪；未挂载模块的重新开启需新会话或宿主原生装配。
+
+本版本仍为开发预览，真实宿主、浏览器、发布验收及缓存重算率测量未完成。完整限制与手动验证清单见 [V1-IMPLEMENTATION.md](V1-IMPLEMENTATION.md)。

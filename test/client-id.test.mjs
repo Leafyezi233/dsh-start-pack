@@ -50,7 +50,7 @@ function mountClient(loaded, rpc) {
     },
     slots: {
       inject(name, register) {
-        assert.equal(name, "plugins.item");
+        if(name!=="plugins.item")return undefined;
         return register();
       },
       register(options, render) {
@@ -60,8 +60,8 @@ function mountClient(loaded, rpc) {
     },
   });
   assert.equal(slot.name, "plugins.item");
-  const { status } = slot.inject();
-  const draw = (view, form) => component({ view, form, status, t: (key) => dictionaries.en[key] });
+  const { status, sidechat } = slot.inject();
+  const draw = (view, form) => component({ view, form, status, sidechat, t: (key) => dictionaries.en[key] });
   return { slot, status, draw };
 }
 

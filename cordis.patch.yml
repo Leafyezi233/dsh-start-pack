@@ -4,6 +4,36 @@
       config:
         pinExploreSubagentReadonly: true
         auditRingSize: 200
+        compaction:
+          engine: billion-context
+          fallbackToNative: false
+          contextBudgetTokens: 200000
+          warnRatio: 0.75
+          triggerRatio: 0.82
+          autoCheckpointOnCompact: true
+        features:
+          memory: true
+          projectInstructions: true
+          crossSession: true
+          sideChat: true
+          fsObservation: true
+          webTools: true
+          planning: true
+          todo: true
+          slashCommands: true
+          promptDriftMonitor: true
+        guardrails:
+          protectSensitivePaths: true
+          blockDestructiveShell: true
+          selfAuditMode: strict
+        swarm:
+          enabled: true
+          enforceWriteScopes: true
+          maxScoutConcurrency: 6
+          maxCoderConcurrency: 3
+          maxVerifierConcurrency: 2
+          maxDelegationDepth: 2
+        checkpointDirectory: ''
 
     - id: powerpack-skills
       name: '@deepseek-ai/dsh-skill-filesystem'

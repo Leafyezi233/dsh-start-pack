@@ -5,7 +5,7 @@
       config:
         id: pp-review
         name: 只读审计与调研
-        description: 使用只读文件和网络工具审阅证据
+        description: 严格只读审查与调研
         order: 21
         plugins:
           - id: agent-instructions
@@ -38,9 +38,9 @@
               - id: tool-result-pruner
                 name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
                 config:
-                  thresholdChars: 8192
-                  headChars: 4096
-                  tailChars: 1024
+                  thresholdChars: 10240
+                  headChars: 5120
+                  tailChars: 1536
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-web
@@ -54,17 +54,24 @@
             name: '@deepseek-ai/dsh-agent-tool-presentation'
             config:
               mode: ptc
+          - id: powerpack-runtime-tools
+            name: '@local/dsh-powerpack/runtime-tools'
+            config:
+              recall: false
+              ops: false
+              board: false
+              childBoard: true
           - id: powerpack-preset-kit
             name: '@local/dsh-powerpack/preset-kit'
             config:
               preset: pp-review
               section: >-
-                你是使用 {{model}} 的只读审查代理。先报告结论，问题注明 file:line 和下游影响；明确标注尚未验证的推断。
+                你是使用 {{model}} 的只读代理。多文件读取、结构化筛选、并行独立调用优先在单次 run_code 内完成，只返回路径、行号、状态和结论。按需读取专项 Skill。 仅只读操作，拒绝提权。 200K 水位升高时按 context-cache-hygiene 使用 billion-context，缺失时不要擅自使用其他压缩。
               catalogFilter:
                 allow: [read, read_image, glob, grep, skill, web_search, web_fetch, ask_user_question, present, acp_status, compress, decompress, search_context]
                 includePresetTools: true
               denyGuard:
                 allow: [read, read_image, glob, grep, skill, web_search, web_fetch, ask_user_question, present, acp_status, compress, decompress, search_context]
-                delegatedAllow: [read, glob, grep, skill, send_message]
+                delegatedAllow: [read, glob, grep, skill, send_message, swarm_board]
                 label: readonly-guard
                 readonlyTransport: true

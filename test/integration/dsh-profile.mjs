@@ -21,7 +21,7 @@ process.env.DSH_HOME = join(home, 'dsh');
 process.env.DSH_TELEMETRY_DISABLED = '1';
 const profileName = 'powerpack-test';
 const profileDir = join(process.env.DSH_HOME, 'profiles', profileName);
-const presets = ['pp-build', 'pp-review', 'pp-batch', 'pp-delegate', 'pp-brief'];
+const presets = ["pp-build","pp-review","pp-batch","pp-delegate","pp-brief","pp-architect","pp-self-audit","pp-swarm-scout","pp-swarm-lite","pp-swarm-full","pp-swarm-auto"];
 const sandboxModes = {
   'read-only': ['read-only', 'ask'],
   'workspace-write': ['workspace-write', 'ask'],
@@ -119,7 +119,7 @@ try {
     assert.ok(installed && !installed.broken, installed?.broken ?? preset);
     for (const moduleName of ['@deepseek-ai/dsh-compaction-basic', '@deepseek-ai/dsh-command-compact']) {
       const component = installed.rows.find((row) => row.moduleName === moduleName);
-      assert.equal(component?.enabled, !biliActive, `${preset}: ${moduleName}`);
+      assert.equal(component?.enabled, false, `${preset}: ${moduleName}`);
     }
     const pruner = installed.rows.find((row) => row.moduleName === '@deepseek-ai/dsh-compaction-tool-result-pruner');
     assert.equal(pruner?.enabled, true, `${preset}: keep output pruning available`);
@@ -130,7 +130,7 @@ try {
   const editFixture = join(cwd, 'file.txt');
   await writeFile(editFixture, 'first value');
   const bundled = (await root.skills.list({ cwd })).filter(({ provider }) => provider === 'powerpack-bundled');
-  assert.equal(bundled.length, 12);
+  assert.equal(bundled.length, 7);
   const skill = await root.skills.get('dsh-bundle-packaging', { cwd });
   assert.equal(skill?.name, 'dsh-bundle-packaging');
 
@@ -206,8 +206,8 @@ try {
   }
 
   const status = await root.get('powerpack').status();
-  assert.equal(status.compaction, biliActive ? 'active' : 'native');
-  assert.equal(status.skillCount, 12);
+  assert.equal(status.compaction, biliActive ? 'active' : 'billion-required');
+  assert.equal(status.skillCount, 7);
   assert.equal(status.audit.counts.fs_guard, 1);
   assert.ok(status.audit.recent.every((event) => Object.keys(event).every(
     (key) => ['type', 'timestamp', 'tool'].includes(key),
@@ -215,7 +215,7 @@ try {
   const { shell: workerShell } = await verifyDelegation(root, fromHost, cwd);
   console.log(`Explore and worker sandbox separation passed. Worker shell check ${workerShell}.`);
 
-  console.log(`DSH ${getDshRuntimeVersion()}: Web shell, five mounted presets, skills and permission switching with stable system prompt hashes, native edit observation, and compaction (${biliPath ? biliMode : 'absent'}) passed`);
+  console.log(`DSH ${getDshRuntimeVersion()}: Web shell, all declared mounted presets, skills and permission switching with stable system prompt hashes, native edit observation, and compaction (${biliPath ? biliMode : 'absent'}) passed`);
 } finally {
   try {
     await root?.fiber.dispose();
