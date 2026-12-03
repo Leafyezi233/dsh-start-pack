@@ -121,7 +121,7 @@ export function renderPreset(d,index){
               childBoard: ${Boolean(d.childBoard)}${d.dotMemory?'\n              dotMemory: true':''}`);
   const transportHint=d.native
     ? '使用原生工具读取文件、图片或联网资料，只返回相关证据和结论。'
-    : d.id==='self-audit'
+    : ['self-audit','dot'].includes(d.id)
     ? '使用原生文件与验证工具，只返回路径、行号、状态和结论。'
     : d.board
       ? '主控在只读 PTC 阶段可用 run_code 批量读取；进入写任务或作为受委派代理时使用原生工具，只返回路径、行号、状态和结论。'

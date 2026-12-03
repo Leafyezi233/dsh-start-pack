@@ -19,7 +19,16 @@ test('Chat pins the native read-only sandbox and limits tools to reads', async (
 	for (const name of ['read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch', 'skill']) {
 		assert.equal(guard({ agent, name, arguments: {} }), undefined, name);
 	}
-	for (const name of ['write', 'edit', 'bash', 'pwsh', 'run_code', 'create_goal', 'swarm_board', 'subagent_scout']) {
+	for (const name of [
+		'write',
+		'edit',
+		'bash',
+		'pwsh',
+		'run_code',
+		'create_goal',
+		'swarm_board',
+		'subagent_scout',
+	]) {
 		assert.match(guard({ agent, name, arguments: {} }), /readonly-guard/, name);
 	}
 	agent.session.append('sandbox/mode', { mode: 'workspace-write' });
@@ -90,15 +99,17 @@ test('Dot RPC requires an owner or enabled legacy loopback and only its bound ag
 	const directory = await mkdtemp(join(tmpdir(), 'dot-'));
 	t.after(() => rm(directory, { recursive: true, force: true }));
 	const sessions = new Map();
+	const storageFailure = new Error('Session storage unavailable');
 	class ApiSessionNotFound extends Error {}
 	const controller = {
 		async inspect(id) {
+			if (id === 'unavailable-source') throw storageFailure;
 			if (!sessions.has(id)) throw new ApiSessionNotFound();
 			return sessions.get(id);
 		},
 		async create({ sessionId, agentPreset, workspaceId }) {
 			assert.equal(workspaceId, 'dot-workspace');
-			sessions.set(sessionId, { meta: { cwd: directory, agentPreset }, events: [] });
+			sessions.set(sessionId, { meta: { cwd: join(directory, 'workspace'), agentPreset }, events: [] });
 			return { sessionId, agentPreset };
 		},
 		async rename({ sessionId, title }) {
@@ -134,7 +145,11 @@ test('Dot RPC requires an owner or enabled legacy loopback and only its bound ag
 	webServer.host = '0.0.0.0';
 	await assert.rejects(dot.remote({}, {}), /authenticated owner/);
 	webServer.host = '127.0.0.1';
-	const { dotSessionId } = await dot.remote({}, {});
+	await assert.rejects(dot.remote(owner, { sessionId: 'unavailable-source' }), (error) => error === storageFailure);
+	assert.equal(sessions.size, 0);
+	const { dotSessionId, cwd } = await dot.remote({}, { sessionId: 'deleted-source' });
+	assert.equal(cwd, join(directory, 'workspace'));
+	assert.equal(sessions.size, 1);
 	const agent = { session: { id: dotSessionId, header: { agentPreset: 'pp-dot' } } };
 	await assert.rejects(dot.tool({ session: { ...agent.session, id: 'other' } }, { action: 'update' }), /bound Dot/);
 	await assert.rejects(

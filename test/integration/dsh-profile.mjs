@@ -144,17 +144,22 @@ try {
   assert.equal(skill?.name, 'dsh-bundle-packaging');
 
   console.log('SideChat native RPC ' + await verifySideChatRpc(root, fromHost, cwd));
+  const dotRow = await root.agentPresets.resolve('pp-dot');
+  assert.ok(!dotRow.broken, dotRow.broken);
   const gateway = root.get('typertGateway');
   const dotRpc = (request, peer) => gateway.dispatchRpc(
     'powerpack/dotSession', { args: { request } }, AbortSignal.timeout(8000), peer,
   );
   assert.equal((await dotRpc({ action: 'binding' }, root.connection.operator)).ok, false);
-  if (typeof root.connection.createPeer === 'function') {
-    const peer = root.connection.createPeer({ principal: { kind: 'owner' } });
+  {
+    const owner = root.connection.createPeer?.({ principal: { kind: 'owner' } });
+    const setLegacy = (op) => root.get('settings').mutate('powerpack', [op]);
+    const path = ['features', 'allowLegacyLocalSideChat'];
     try {
+      if (!owner) await setLegacy({ op: 'set', path, value: true });
       const workspace = await root.workspaceRegistry.create(cwd);
       const callDot = async request => {
-        const result = await dotRpc(request, peer);
+        const result = await dotRpc(request, owner ?? root.connection.operator);
         assert.equal(result.ok, true, JSON.stringify(result.error));
         return result.value;
       };
@@ -168,12 +173,15 @@ try {
       }
       const saved = await root.get('ppRuntime').dotMemory(agent, { action: 'update', text: 'Use the integration fixture.' });
       assert.deepEqual(await callDot({ action: 'memory' }), saved);
+      assert.equal(await readFile(join(process.env.DSH_HOME, 'powerpack', 'dot', 'memory.md'), 'utf8'), saved.memory);
       const assembly = await agent.ctx.systemPrompt.assemble(assembleContextFor(agent, AbortSignal.timeout(5000)));
       assert.match(renderContextSnapshot(assembly), /Use the integration fixture\./);
-      console.log('Dot native owner RPC, persistence, tool composition and memory context passed.');
+      console.log(`Dot RPC (${owner ? 'native owner' : 'legacy loopback'}), persistence, tool composition and memory context passed.`);
     } finally {
-      await peer.dispose();
+      if (owner) await owner.dispose();
+      else await setLegacy({ op: 'unset', path });
     }
+    assert.equal((await dotRpc({ action: 'binding' }, root.connection.operator)).ok, false);
   }
   for (const preset of presets.filter((id) => id !== 'pp-dot')) {
     const row = await root.agentPresets.resolve(preset);
