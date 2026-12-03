@@ -127,12 +127,14 @@ export function renderPreset(d,index){
       ? '主控在只读 PTC 阶段可用 run_code 批量读取；进入写任务或作为受委派代理时使用原生工具，只返回路径、行号、状态和结论。'
       : '多文件读取、结构化筛选、并行独立调用优先在单次 run_code 内完成，只返回路径、行号、状态和结论。';
   let section=d.brief?'先读后改。保持改动最小。直接交付结论。':`你是使用 {{model}} 的${d.readonly?'只读':'工程'}代理。${transportHint}按需读取专项 Skill。`;
+  const writeSwarm=d.board&&d.roles?.includes('coder');
+  if(writeSwarm)section+=' 考虑委派写任务时，先读取 swarm-orchestration，再决定是否拆分。';
   if(d.board)section+=' 仅主控在 swarm_board 登记 DAG、分配任务和派发；assign 后将 spawnPrefix 放入 description 或 prompt 首个非空行。子代理只执行已分配的任务。';
-  if(d.audit)section+=' 修改后运行验证；失败或无证据不得宣称完成。';
+  if(d.audit)section+=' 修改后运行验证。失败或缺少必要证据时，不得宣称验收通过。交付代码改动前读取 self-audit-gate，逐项记录证据和未验证项。派 verifier 时，要求先读验收条件和实际改动，再看实现者自述。';
   if(d.id==='self-audit')section+=' 独立 verifier 可用 swarm_board 的 verify 动作只读运行验证，须通过 swarm_board.report 对 parent-verification 提交 passed 或 changes_requested；交付前等待核验结束。';
-  if(d.dotMemory)section+=' 讨论、规划和评估时不得擅自修改工作区或执行破坏性命令；复杂任务交由子代理侦察、实现和核验，主对话简洁报告进展与结论。';
+  if(d.dotMemory)section+=' 讨论、规划和评估时不得擅自修改工作区或执行破坏性命令。确需委派时，按任务需要安排侦察、实现与核验。主对话简洁报告进展与结论。';
   if(d.batch)section+=' 不向用户提问；连续三轮受阻则标记 blocked。';
-  if(d.board&&d.roles?.includes('coder'))section+=` 编码子代理${d.audit?'和 verifier ':''}可用 swarm_board 的 verify 动作在宿主只读沙箱内运行测试。`;
+  if(writeSwarm)section+=` 编码子代理${d.audit?'和 verifier ':''}可用 swarm_board 的 verify 动作在宿主只读沙箱内运行测试。`;
   if(d.readonly)section+=' 仅只读操作，拒绝提权。';
   if(!d.brief)section+=' 200K 水位升高时按 context-cache-hygiene 使用 billion-context，缺失时不要擅自使用其他压缩。';
   let kit=`          - id: powerpack-preset-kit
