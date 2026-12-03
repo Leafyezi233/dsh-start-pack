@@ -9,7 +9,7 @@ when_to_use: "自审核验证证据与变更失效 / verified delivery"
 
 List changed files and the smallest commands that validate their behavior. Run relevant tests after the last modification; a failed or stale command does not satisfy the gate. Shell scripts can change files, so do not assume all successful commands are read-only verification.
 
-Give the independent read-only verifier the contract, changed paths and observed check outcomes. It can run `swarm_board.verify` in the host's read-only shell. Have it report `passed` or `changes_requested` on the swarm dependency or `parent-verification` in `pp-self-audit`. The report is confirmed after clean termination.
+When the current workflow calls for independent review, give the read-only verifier the contract and changed paths. It can run `swarm_board.verify` in the host's read-only shell. Have it report `passed` or `changes_requested` on the swarm dependency or `parent-verification` in `pp-self-audit`. The report is confirmed after clean termination.
 
 If the host cannot prove verification, report the incomplete gate. Strict mode blocks completion; warning mode reports the outstanding risk; neither turns a missing check into a passing result.
 
@@ -33,4 +33,16 @@ When the host requests verification at the end of a turn, resume the relevant ch
 
 ## Independent review
 
-Give the verifier the intended behavior, exact write scope, and known tests. Ask it to read the actual diff, look for an affected call site outside the tested path, and compare the evidence to the revision it reviewed. For example, a parser change can pass its unit test while a CLI caller still supplies legacy input. The verifier can flag that with a source location and a small test case. Preserve failed, skipped and unrun checks as distinct results in the handoff.
+Independent review means a separate verification role checking the same revision. The roles may use the same model and evidence sources. Give the verifier the intended behavior and exact write scope. Ask it to read the acceptance criteria and actual diff, find the user-facing entry point or real caller, and then read the implementer's conclusions and known checks. For example, a parser change can pass its unit test while a CLI caller still supplies legacy input. The verifier can flag that with a source location and a small test case.
+
+For each acceptance item, record the source paths inspected, the commands actually run and their results, and the behavior observed from the user entry point. Mark an evidence type as not applicable when the contract does not require it. Record missing, blocked, failed, stale and zero-match checks accurately. If required evidence is missing, report the specific gap and leave that acceptance item unverified.
+
+```text
+A1. The sidebar and blank session page open the same Dot session.
+Static inspection — Both entry points use the same session route in lib/client.js.
+Commands — None ran on this revision.
+User entry point — Unverified. The environment has no browser.
+Conclusion — The source paths agree. The browser acceptance item remains unverified.
+```
+
+Use `unverified` in the delivery report. The board still accepts only its existing verdicts. Base a `changes_requested` report on an actual finding or a specific unmet acceptance criterion. A `verify` command result and a `report` verdict are separate records. Cite the command and outcome only when you have that evidence, and keep the existing gate when a required check is missing.
