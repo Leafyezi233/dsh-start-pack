@@ -130,7 +130,7 @@ export function renderPreset(d,index){
   const writeSwarm=d.board&&d.roles?.includes('coder');
   if(writeSwarm)section+=' 考虑委派写任务时，先读取 swarm-orchestration，再决定是否拆分。';
   if(d.board)section+=' 仅主控在 swarm_board 登记 DAG、分配任务和派发；assign 后将 spawnPrefix 放入 description 或 prompt 首个非空行。子代理只执行已分配的任务。';
-  if(d.audit)section+=' 修改后运行验证。失败或缺少必要证据时，不得宣称验收通过。交付前读取 self-audit-gate，逐项记录证据和未验证项。派 verifier 时，要求先读验收条件和实际改动，再看实现者自述。';
+  if(d.audit)section+=' 修改后运行验证。失败或缺少必要证据时，不得宣称验收通过。交付代码改动前读取 self-audit-gate，逐项记录证据和未验证项。派 verifier 时，要求先读验收条件和实际改动，再看实现者自述。';
   if(d.id==='self-audit')section+=' 独立 verifier 可用 swarm_board 的 verify 动作只读运行验证，须通过 swarm_board.report 对 parent-verification 提交 passed 或 changes_requested；交付前等待核验结束。';
   if(d.dotMemory)section+=' 讨论、规划和评估时不得擅自修改工作区或执行破坏性命令。确需委派时，按任务需要安排侦察、实现与核验。主对话简洁报告进展与结论。';
   if(d.batch)section+=' 不向用户提问；连续三轮受阻则标记 blocked。';
