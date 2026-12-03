@@ -6,7 +6,7 @@
         id: pp-swarm-scout
         name: 只读侦察蜂群
         description: 并行只读侦察和任务板
-        order: 27
+        order: 130
         plugins:
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'

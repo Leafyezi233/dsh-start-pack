@@ -6,7 +6,7 @@
         id: pp-swarm-lite
         name: 双轨轻蜂群
         description: 侦察与互斥写范围编码
-        order: 28
+        order: 140
         plugins:
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'

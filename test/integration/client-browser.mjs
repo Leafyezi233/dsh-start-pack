@@ -6,6 +6,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { listPresetTools } from "../../lib/preset-kit.js";
 
 const [dshPrefix, playwrightPrefix, executablePath] = process.argv.slice(2);
 assert.ok(dshPrefix && playwrightPrefix,
@@ -99,8 +100,10 @@ try {
       }
     }
     unregister = root.llm.registerAdapter([provider], new Fixture());
+    await root.agentDefaultModel.saveSelection({ provider, model: "fixture" });
     const cwd = join(home, "project");
     await mkdir(cwd);
+    await root.workspaceRegistry.create(cwd);
     const create = sessionId => root.agents.create({
       sessionId,
       meta: { cwd, agentPreset: "pp-build" },
@@ -134,6 +137,17 @@ try {
     if (request.method() !== "POST" || !pathname.startsWith("/api")) return;
     return pathname === "/api" ? request.postDataJSON()?.method : pathname.slice("/api/".length);
   };
+  let failFirstMode = true;
+  let failFirstDotOpen = true;
+  const isDotOpen = request => methodOf(request) === "powerpack/dotSession" &&
+    !request.postDataJSON()?.payload?.args?.request?.action;
+  await page.route(/\/api(?:\/|$)/, async route => {
+    const request = route.request();
+    if (failFirstMode && methodOf(request) === "agentPresets/select") failFirstMode = false;
+    else if (failFirstDotOpen && isDotOpen(request)) failFirstDotOpen = false;
+    else return route.continue();
+    await route.fulfill({ json: { result: { ok: false, error: { code: "gateway/internal", message: "Browser fixture failure" } } } });
+  });
   const countStatus = request => {
     const method = methodOf(request);
     if (method === "powerpack/status") idleStatusRequests++;
@@ -191,6 +205,9 @@ try {
   }
   await openSettings();
   await settings.getByRole("button", { name: "DSH Powerpack", exact: true }).click();
+  const defaultMode = settings.getByRole("combobox", { name: /New session default|新会话默认模式/ });
+  assert.equal(await defaultMode.inputValue(), "chat");
+  assert.deepEqual(await defaultMode.locator("option").evaluateAll(rows => rows.map(row => row.value)), ["chat", "work", "remember"]);
   assert.equal(await settings.getByRole("spinbutton", { name: ringName }).inputValue(), "200");
   await saveRing(settings, "27");
   const imageProtection = settings.getByRole("checkbox", { name: /Image 413 protection|图片 413 自动保护/ });
@@ -216,6 +233,108 @@ try {
     await settings.waitFor({ state: "hidden" });
   }
 
+  // A real host blank session exposes Chat and the curated Work choices.
+  const dock = page.locator(".pp-mode-dock");
+  await dock.waitFor();
+  const chat = dock.getByRole("button", { name: /Chat/ });
+  const modeError = dock.getByRole("alert").filter({ hasText: /Could not switch mode/ });
+  await modeError.waitFor();
+  const composer = page.locator('[data-composer-card]:visible');
+  await page.waitForFunction(() => {
+    const card = document.querySelector('[data-composer-card]');
+    return card && !card.inert;
+  });
+  assert.equal(await composer.evaluate(card => card.inert), false);
+  const composerInput = composer.getByRole("textbox");
+  await composerInput.fill("Native draft after mode selection failure");
+  await composerInput.clear();
+  await chat.click();
+  await modeError.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.querySelector('.pp-mode-dock button[aria-pressed="true"]')?.textContent.includes('Chat'));
+  const modelTrigger = composer.locator('button[aria-haspopup="menu"][class$="_trigger"]:visible');
+  await modelTrigger.waitFor();
+  assert.equal(await modelTrigger.evaluate(button => getComputedStyle(button).borderTopLeftRadius), "999px");
+  await modelTrigger.click();
+  const modelMenu = page.locator('[id$="-menu"][class$="_menu"]:visible');
+  await modelMenu.waitFor();
+  assert.equal(await modelMenu.evaluate(menu => getComputedStyle(menu).borderTopLeftRadius), "12px");
+  await page.keyboard.press("Escape");
+  await modelMenu.waitFor({ state: "hidden" });
+  const workMenu = dock.getByRole("button", { name: /Choose work preset|选择工作预设/ });
+  await workMenu.click();
+  const popover = dock.locator(".pp-mode-popover");
+  await workMenu.press("Escape");
+  await popover.waitFor({ state: "hidden" });
+  assert.equal(await workMenu.evaluate(button => button === document.activeElement), true);
+  await workMenu.click();
+  await composerInput.click({ position: { x: 6, y: 6 } });
+  await popover.waitFor({ state: "hidden" });
+  await workMenu.click();
+  for (const id of ["pp-build", "pp-review", "pp-swarm-full"]) {
+    assert.equal(await popover.getByText(id, { exact: true }).isVisible(), true, id);
+  }
+  assert.equal(await popover.getByText("pp-chat", { exact: true }).count(), 0);
+  assert.equal(await popover.getByText("pp-dot", { exact: true }).count(), 0);
+  const specialists = ["pp-brief", "pp-architect", "pp-self-audit", "pp-batch", "pp-swarm-scout", "pp-swarm-lite", "pp-swarm-auto", "pp-delegate"];
+  for (const id of specialists) assert.equal(await popover.getByText(id, { exact: true }).isVisible(), false, id);
+  await popover.locator("summary").click();
+  for (const id of specialists) assert.equal(await popover.getByText(id, { exact: true }).isVisible(), true, id);
+  assert.equal(await popover.evaluate(panel => getComputedStyle(panel).overflowY), "auto");
+  assert.ok(await popover.evaluate(panel => parseFloat(getComputedStyle(panel).maxHeight)) <= 420);
+  await popover.getByText("pp-review", { exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.pp-mode-dock button[aria-pressed="true"]')?.textContent.includes('Work'));
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('.pp-mode-dock button[aria-pressed="true"]')?.textContent.includes('Work'));
+  await workMenu.click();
+  assert.equal(await popover.getByRole("button").filter({ hasText: "pp-review" }).getAttribute("aria-pressed"), "true");
+  await chat.click();
+  await page.waitForFunction(() => document.querySelector('.pp-mode-dock button[aria-pressed="true"]')?.textContent.includes('Chat'));
+
+  await dock.getByRole("button", { name: "Help me understand this error file" }).click();
+  await page.locator("p").getByText(reply, { exact: true }).waitFor();
+  assert.match(observedPrompt, /Help me understand this error file/);
+  const dotButton = page.getByRole("button", { name: /Dot Chief Assistant/ });
+  const dotOpen = () => page.waitForResponse(response => isDotOpen(response.request()));
+  await dotButton.click();
+  await page.getByRole("alert").filter({ hasText: /Dot needs an authenticated owner/ }).waitFor();
+  let opened = dotOpen();
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  const firstDot = (await (await opened).json()).result.value.dotSessionId;
+  assert.match(firstDot, /^[0-9a-f-]{36}$/i);
+  const dotAgent = root.agents.get(firstDot);
+  assert.ok(dotAgent, "Dot agent is mounted");
+  const dotTools = new Set(listPresetTools(dotAgent.ctx.tools, dotAgent).map(({ name }) => name));
+  for (const name of ["swarm_board", "dot_memory", "subagent_scout", "subagent_coder", "subagent_verifier"])
+    assert.ok(dotTools.has(name), `Dot is missing ${name}`);
+  const memory = page.getByRole("button", { name: /Long-term memory|长期记忆/ });
+  const memoryPopover = page.locator(".pp-dot-memory .pp-mode-popover");
+  await memory.click();
+  await page.getByText(/No saved notes yet|暂无已保存的记忆/).waitFor();
+  await memory.press("Escape");
+  await memoryPopover.waitFor({ state: "hidden" });
+  assert.equal(await memory.evaluate(button => button === document.activeElement), true);
+  await memory.click();
+  await page.getByRole("textbox").last().click();
+  await memoryPopover.waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: /^New session$/i }).first().click();
+  await dock.waitFor();
+  await memory.waitFor({ state: "hidden" });
+  opened = dotOpen();
+  await dock.getByRole("button", { name: /Continue planning with Dot/ }).click();
+  assert.equal((await (await opened).json()).result.value.dotSessionId, firstDot);
+  await memory.waitFor();
+  assert.equal(await page.locator(`[data-row-key="session:${firstDot}"]:visible`).count(), 0);
+  const dotInput = page.getByRole("textbox").last();
+  await dotInput.fill("Hello Dot fixture");
+  await dotInput.press("Enter");
+  await page.getByText("Hello Dot fixture", { exact: true }).waitFor();
+  await page.locator("p").getByText(reply, { exact: true }).waitFor();
+  assert.match(observedPrompt, /Hello Dot fixture/);
+  await page.getByRole("button", { name: /^New session$/i }).first().click();
+  opened = dotOpen();
+  await dotButton.click();
+  assert.equal((await (await opened).json()).result.value.dotSessionId, firstDot);
+  await memory.waitFor();
   await clickThroughOnboarding(plugins);
   const bundleCard = page.locator('[data-plugin-package="@local/dsh-powerpack"]');
   const bundlePanel = page.locator('[data-plugin-detail="@local/dsh-powerpack"]');
@@ -265,8 +384,8 @@ try {
     await row.getByRole("button", { name: /^(Copied|已复制)$/ }).waitFor();
     assert.equal(await page.evaluate(() => navigator.clipboard.readText()), command);
   }
-  const primary = ["pp-brief", "pp-build", "pp-review", "pp-swarm-full"];
-  const advanced = ["pp-architect", "pp-self-audit", "pp-batch", "pp-swarm-scout", "pp-swarm-lite", "pp-swarm-auto", "pp-delegate"];
+  const primary = ["pp-chat", "pp-build", "pp-review", "pp-swarm-full"];
+  const advanced = ["pp-brief", "pp-architect", "pp-self-audit", "pp-batch", "pp-swarm-scout", "pp-swarm-lite", "pp-swarm-auto", "pp-delegate"];
   for (const id of [...primary, ...advanced])
     assert.equal(await panel.getByText(id, { exact: true }).count(), 1, id);
   for (const id of primary) assert.equal(await panel.getByText(id, { exact: true }).isVisible(), true);
@@ -425,7 +544,7 @@ try {
   await permission.waitFor();
   assert.equal(await readFile(profilePatch, "utf-8"), beforeConfirmation);
   assert.deepEqual(browserErrors, []);
-  console.log("Powerpack Web UI passed: shared settings across four surfaces, SideChat authorization and composer, audits, presets, and native risk confirmation.");
+  console.log("Powerpack Web UI passed: new-session modes, prompt and model controls, Dot singleton and memory, shared settings, SideChat, audits and native risk confirmation.");
 } catch (error) {
   const details = error instanceof Error ? error.stack ?? error.message : String(error);
   throw new Error(token ? details.replaceAll(token, "[redacted]") : details);

@@ -6,7 +6,7 @@
         id: pp-brief
         name: 极简高缓存
         description: 保留常用开发与上下文工具
-        order: 24
+        order: 160
         plugins:
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'

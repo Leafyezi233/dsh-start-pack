@@ -6,7 +6,7 @@
         id: pp-delegate
         name: 旧版双轨委派
         description: 兼容 v0.1 委派；新工作请使用 pp-swarm-lite
-        order: 23
+        order: 180
         plugins:
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'

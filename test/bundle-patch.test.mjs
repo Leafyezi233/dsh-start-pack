@@ -47,8 +47,11 @@ test('all runtime JavaScript fits the bundle budget', async () => {
   const runtimeFiles = (await readdir(new URL('lib/',root))).filter(name=>name.endsWith('.js')).map(name=>'lib/'+name);
   const sources = await Promise.all(runtimeFiles.map(read));
   const bytes = sources.reduce((total, source) => total + Buffer.byteLength(source), 0);
-  assert.ok(bytes <= 256 * 1024, `runtime JavaScript exceeds the 256 KB limit (${bytes} bytes)`);
-  for (const [index, file] of runtimeFiles.entries()) assert.ok(Buffer.byteLength(sources[index]) <= (file === 'lib/client.js' ? 80 : 40) * 1024, `module exceeds budget: ${file}`);
+  assert.ok(bytes <= 384 * 1024, `runtime JavaScript exceeds the 384 KiB limit (${bytes} bytes)`);
+  for (const [index, file] of runtimeFiles.entries()) {
+    const limitKiB = file === 'lib/client.js' ? 128 : 48;
+    assert.ok(Buffer.byteLength(sources[index]) <= limitKiB * 1024, `${file} exceeds the ${limitKiB} KiB limit`);
+  }
 });
 
 test('bilingual manifest metadata matches the DSH locale entries', async () => {

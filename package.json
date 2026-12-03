@@ -20,6 +20,7 @@
       "patch": [
         "./cordis.patch.yml",
         "./fs-observation.patch.yml",
+        "./presets/pp-chat.patch.yml",
         "./presets/pp-build.patch.yml",
         "./presets/pp-review.patch.yml",
         "./presets/pp-batch.patch.yml",
@@ -30,6 +31,7 @@
         "./presets/pp-swarm-scout.patch.yml",
         "./presets/pp-swarm-lite.patch.yml",
         "./presets/pp-swarm-full.patch.yml",
+        "./presets/pp-dot.patch.yml",
         "./presets/pp-swarm-auto.patch.yml"
       ]
     },

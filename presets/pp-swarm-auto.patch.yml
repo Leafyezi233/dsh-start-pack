@@ -6,7 +6,7 @@
         id: pp-swarm-auto
         name: 无人值守工程蜂群
         description: 无人值守的 Goal 与验证闭环
-        order: 30
+        order: 150
         plugins:
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'

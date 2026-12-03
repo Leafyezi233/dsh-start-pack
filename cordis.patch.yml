@@ -2,6 +2,7 @@
     - id: powerpack
       name: '@local/dsh-powerpack'
       config:
+        defaultNewSessionMode: chat
         pinExploreSubagentReadonly: true
         auditRingSize: 200
         compaction:

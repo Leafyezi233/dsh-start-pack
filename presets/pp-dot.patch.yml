@@ -1,0 +1,164 @@
+- insert:
+    - id: preset-pp-dot
+      name: '@deepseek-ai/dsh-agent-preset'
+      inject: [ppCompactionGate]
+      config:
+        id: pp-dot
+        name: ✦ Dot 首席助手
+        description: 持续对话、规划和工程编排
+        order: 50
+        plugins:
+          - id: agent-instructions
+            name: '@deepseek-ai/dsh-agent-instructions'
+            config:
+              maxBytes: 65536
+              instructionFileCandidates: [AGENTS.md, CLAUDE.md, MEMORY.md]
+              localInstructionFileCandidates: [AGENTS.local.md, CLAUDE.local.md, MEMORY.local.md]
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-jobs
+            name: '@deepseek-ai/dsh-tool-jobs'
+          - id: skill-filesystem
+            name: '@deepseek-ai/dsh-skill-filesystem'
+          - id: tool-skill
+            name: '@deepseek-ai/dsh-tool-skill'
+          - id: command-goal
+            name: '@deepseek-ai/dsh-command-goal'
+          - id: tool-goal
+            name: '@deepseek-ai/dsh-tool-goal'
+            config:
+              blockedAfterConsecutiveRounds: 3
+          - id: planning
+            name: 'cordis:group'
+            group: true
+            isolate:
+              planMode: true
+            config:
+              - id: plan-mode
+                name: '@deepseek-ai/dsh-plan-mode'
+                config:
+                  section: >-
+                    Stay in plan mode. Inspect the workspace without editing it.
+                    Submit a complete plan with exit_plan_mode and wait for approval.
+          - id: compaction
+            name: 'cordis:group'
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 10240
+                  headChars: 5120
+                  tailChars: 1536
+          - id: delegation
+            name: 'cordis:group'
+            group: true
+            isolate:
+              workflowEngine: true
+            config:
+              - id: tool-subagent-control
+                name: '@deepseek-ai/dsh-tool-subagent-control'
+              - id: tool-subagent-list-agents
+                name: '@deepseek-ai/dsh-tool-subagent-control/list-agents'
+                disabled: !!js >-
+                  (() => {
+                    const requireHost = process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext')?.installAnchor ?? baseUrl);
+                    try {
+                      requireHost.resolve('@deepseek-ai/dsh-tool-subagent-control/list-agents');
+                      return false;
+                    } catch (error) {
+                      if (error.code === 'ERR_PACKAGE_PATH_NOT_EXPORTED' || error.code === 'MODULE_NOT_FOUND') return true;
+                      throw error;
+                    }
+                  })()
+              - id: tool-subagent-scout
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config: !!js >-
+                  (() => {
+                    const requireHost = process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext')?.installAnchor ?? baseUrl);
+                    const config = { provider: 'spawn', toolName: 'subagent_scout' };
+                    const { Config } = requireHost('@deepseek-ai/dsh-tool-subagent');
+                    if (Config?.dict && Object.hasOwn(Config.dict, 'agentPreset')) return { ...config, agentPreset: 'pp-review' };
+                    return {
+                      ...config,
+                      backgroundMode: 'continuable',
+                      persona: 'You are a Powerpack read-only exploration agent. Gather evidence and report findings.',
+                      toolFilter: { allow: ['read', 'glob', 'grep', 'skill', 'send_message', 'swarm_board'] }
+                    };
+                  })()
+              - id: tool-subagent-coder
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config:
+                  provider: spawn
+                  toolName: subagent_coder
+                  backgroundMode: continuable
+              - id: tool-subagent-verifier
+                name: '@deepseek-ai/dsh-tool-subagent'
+                config: !!js >-
+                  (() => {
+                    const requireHost = process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext')?.installAnchor ?? baseUrl);
+                    const config = { provider: 'spawn', toolName: 'subagent_verifier' };
+                    const { Config } = requireHost('@deepseek-ai/dsh-tool-subagent');
+                    if (Config?.dict && Object.hasOwn(Config.dict, 'agentPreset')) return { ...config, agentPreset: 'pp-review' };
+                    return {
+                      ...config,
+                      backgroundMode: 'continuable',
+                      persona: 'You are a Powerpack read-only exploration agent. Gather evidence and report findings.',
+                      toolFilter: { allow: ['read', 'glob', 'grep', 'skill', 'send_message', 'swarm_board'] }
+                    };
+                  })()
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: tool-web
+            name: '@deepseek-ai/dsh-tool-web'
+            config:
+              fetch: true
+              searchTimeoutMs: 60000
+          - id: present
+            name: '@deepseek-ai/dsh-tool-present'
+          - id: tool-presentation
+            name: '@deepseek-ai/dsh-agent-tool-presentation'
+            config:
+              mode: ptc
+          - id: powerpack-runtime-tools
+            name: '@local/dsh-powerpack/runtime-tools'
+            config:
+              recall: true
+              ops: true
+              board: true
+              childBoard: false
+              dotMemory: true
+          - id: powerpack-preset-kit
+            name: '@local/dsh-powerpack/preset-kit'
+            config:
+              preset: pp-dot
+              section: >-
+                你是使用 {{model}} 的工程代理。使用原生文件与验证工具，只返回路径、行号、状态和结论。按需读取专项 Skill。 仅主控在 swarm_board 登记 DAG、分配任务和派发；assign 后将 spawnPrefix 放入 description 或 prompt 首个非空行。子代理只执行已分配的任务。 修改后运行验证；失败或无证据不得宣称完成。 讨论、规划和评估时不得擅自修改工作区或执行破坏性命令；复杂任务交由子代理侦察、实现和核验，主对话简洁报告进展与结论。 编码子代理和 verifier 可用 swarm_board 的 verify 动作在宿主只读沙箱内运行测试。 200K 水位升高时按 context-cache-hygiene 使用 billion-context，缺失时不要擅自使用其他压缩。
+              catalogFilter:
+                denyPrefixes: [team_, spawn_teammate, wait_agent]
+                delegatedDeny: [enter_plan_mode, exit_plan_mode, create_goal, update_goal, get_goal, goal_complete, ask_user_question, session_recall, subagent_ops, list_agents, dot_memory]
+                delegatedDenyPrefixes: [subagent_]
+              denyGuard:
+                delegatedDeny: [enter_plan_mode, exit_plan_mode, create_goal, update_goal, get_goal, goal_complete, ask_user_question, session_recall, subagent_ops, list_agents, dot_memory]
+                delegatedDenyPrefixes: [subagent_]

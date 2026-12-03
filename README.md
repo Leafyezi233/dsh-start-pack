@@ -8,6 +8,7 @@ A zero-build, zero-third-party-runtime-dependency capability pack for DeepSeek H
 
 | Preset | Transport | Recommended permission | Purpose |
 |---|---|---|---|
+| `pp-chat` | native | read-only | Default for new conversations, with workspace reading, images, web and skills |
 | `pp-build` | PTC | workspace-write | Daily development and read-only exploration |
 | `pp-review` | PTC | read-only / readonly-batch | Strict read-only review |
 | `pp-architect` | PTC | read-only | Architecture exploration and planning |
@@ -18,6 +19,7 @@ A zero-build, zero-third-party-runtime-dependency capability pack for DeepSeek H
 | `pp-swarm-lite` | PTC | workspace-write | Up to three scouts and two coders |
 | `pp-swarm-full` | PTC | workspace-write | Up to four scouts, three coders and two verifiers |
 | `pp-swarm-auto` | PTC | workspace-batch | Full swarm with unattended Goal loop |
+| `pp-dot` | Native for strict coding | workspace-write | Persistent assistant with up to four scouts, two coders and two verifiers |
 
 `pp-delegate` remains a v0.1 compatibility preset; prefer `pp-swarm-lite`. The numeric configuration ceilings further limit the per-preset quotas. A swarm coordinator starts in PTC mode. Planning writer tasks selects native tools for the rest of that session so workspace writes can be checked against active leases. After planning from PTC, let that program finish before assigning writers. Strict self-audit uses native tools when the session can write and accepts only non-escalating read-only program transport. In PTC, use `run_code` for bounded parallel reads and compact evidence, not raw log dumps.
 
@@ -101,15 +103,21 @@ Configure the feature with `features.imagePayloadRecovery` and set `compaction.k
 
 ## SideChat and settings
 
+New conversations use **Chat** by default. Choose **Work** before sending a first message to enable a work preset. The dropdown shows three common presets and eight options under **More specialized and swarm modes**. In **Settings → DSH Powerpack**, select Chat, Work, or Remember last choice as the default for new sessions. Suggested prompts send directly to the main conversation and disappear after the first message.
+
+Open **✦ Dot** from the sidebar or from a blank conversation. Every entry opens the same native session under the current `DSH_HOME`. Dot uses the current workspace when first opened from a conversation and its private workspace when opened without one. The conversation header displays the saved memory. Dot stores redacted notes, capped at 16 KiB, in `$DSH_HOME/powerpack/dot/memory.md` and retains them if its native session is deleted and recreated. Dot requires the same owner authentication or loopback-only compatibility setting as SideChat.
+
 Open SideChat from **Settings → DSH Powerpack**, a Powerpack plugin page, or the conversation header. A bottom-right launcher appears when the header is unavailable and the host authorizes SideChat. Choose an active main session. The composer can follow its model or use an independent model from DSH's registered catalog. Switching a SideChat model starts a fresh read-only companion and preserves the unsent draft. Ask about progress, errors or risks, or use **Draft steer prompt** to prepare a short correction. Copy the reply to paste it manually into the main session. Press Enter to send, Shift+Enter to add a line, or Escape to close the drawer. It creates a separate read-only agent, requires authenticated owner RPC and native `approval: never`, mirrors compact progress and live text, and never writes main-session messages or modifies the main prompt. Hosts without native owner principals leave SideChat unavailable unless the loopback-only legacy opt-in is enabled (Settings → DSH Powerpack → Allow legacy local SideChat. The configuration key is `features.allowLegacyLocalSideChat`). That opt-in never overrides a real non-owner principal and is refused on a non-loopback listener. Closing disposes the companion. Idle companions expire after 15 minutes. When following the main session, the next question after a main-model change uses a fresh companion. An explicit SideChat model stays on its chosen route.
 
-The Settings section, bundle page, row configuration, and official DSH Powerpack page share one settings form. Each keeps the core controls visible and groups compression, features, guardrails and swarm quotas under Advanced settings. The preset guide shows four common presets and seven specialized options. The audit card filters policy, image recovery and native permission events by category. On the Settings, bundle and row surfaces, these diagnostics are collapsed by default. Native restrictions are refreshed at safe request boundaries for already-mounted tools. Enabling a plugin that was omitted at initial composition requires a new session or supported native recompose. Memory/project instructions are composition-time filters; permission switches do not intentionally rewrite static Powerpack contract text.
+The Settings section, bundle page, row configuration, and official DSH Powerpack page share one settings form. Each keeps the core controls visible and groups compression, features, guardrails and swarm quotas under Advanced settings. The audit card filters policy, image recovery and native permission events by category. On the Settings, bundle and row surfaces, these diagnostics are collapsed by default. Native restrictions are refreshed at safe request boundaries for already-mounted tools. Enabling a plugin that was omitted at initial composition requires a new session or supported native recompose. Memory/project instructions are composition-time filters; permission switches do not intentionally rewrite static Powerpack contract text.
 
 ## 中文说明
 
-本预发布版支持 DSH 0.2.0-rc.2 和 0.2.1-rc.5、Node.js 24，提供十档工作预设（外加旧版 `pp-delegate` 兼容入口）、200K 上下文水位、分级护栏、蜂群任务板和只读 SideChat。大多数预设默认使用 PTC；严格自审核编码、签发写租约的主控及编码子代理使用原生工具呈现。运行时不引入第三方依赖，也不替代宿主文件系统或沙箱。
+本预发布版支持 DSH 0.2.0-rc.2 和 0.2.1-rc.5、Node.js 24，提供 13 档预设、200K 上下文水位、分级护栏、蜂群任务板和只读 SideChat。大多数预设默认使用 PTC。Chat、严格自审核编码、签发写租约的主控及编码子代理使用原生工具呈现。运行时依赖宿主文件系统和沙箱，无第三方依赖。
 
 - 安装前确认 `dsh` 与 `pnpm` 在 PATH 中。进入仓库根目录后执行上方两条命令，在 Web 的插件页确认 Powerpack 已加载，再在新会话选择预设。左下角「设置」里的 DSH Powerpack 与插件页共用同一份配置。
+- 新会话默认进入只读 Chat。首条消息前可切到工作模式，展开三档常用和八档专项预设。设置页可以改用工作模式或记住上次选择。点击推荐问题会直接发送至当前会话。
+- 侧栏和空白页的 Dot 入口打开同一条持续会话。首次从对话内打开时使用当前工作区，从无工作区的侧栏打开时使用私有工作区。可在 Dot 顶栏查看脱敏后的长期记忆，最多 16 KiB。删除 Dot 会话后，再打开会保留已有记忆。Dot 沿用下文的 owner 鉴权及本机兼容设置。
 - 默认优先 `billion-context`：150K 预警、164K 自动检查点，原生兜底需明确开启。工具缺失时面板显示，不能把未知遥测当成真实数值。
 - 蜂群先登记 DAG，再签发互斥写范围。派发时用 `assign` 返回的 `spawnPrefix` 绑定任务。独立核验员可通过 `swarm_board.verify` 在宿主只读沙箱中执行检查，再单独提交报告。核验报告在正常退出后确认，重叠修改会使其失效。日志恢复后的租约默认隔离，只有宿主确认终止后才可安全回收。
 - `/pp-handoff` 和 `/pp-resume` 跨会话交接，`session_recall` 按需查看；检查点仅提取限量、脱敏的事实与显式决策，不写入静态提示词，也不保存完整对话。

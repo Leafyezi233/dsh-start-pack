@@ -1,0 +1,201 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createDotConcierge, createNativeDot } from '../lib/dot-concierge.js';
+import { createAgent, createHost, loadHost } from './host-fixture.mjs';
+
+test('Chat pins the native read-only sandbox and limits tools to reads', async (t) => {
+	const fixture = await loadHost();
+	t.after(fixture.dispose);
+	const { ctx, listeners } = createHost(fixture.anchor);
+	await fixture.plugin.apply(ctx, fixture.plugin.Config({}));
+	const agent = createAgent(ctx, { id: 'chat', agentPreset: 'pp-chat' });
+	await listeners.get('agent/created')({ agent });
+	const sandbox = agent.ctx.get('sandboxPolicy');
+	assert.equal(sandbox.resolve({ session: agent.session }).mode, 'read-only');
+	const { guard } = ctx.get('ppRuntime');
+	for (const name of ['read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch', 'skill']) {
+		assert.equal(guard({ agent, name, arguments: {} }), undefined, name);
+	}
+	for (const name of [
+		'write',
+		'edit',
+		'bash',
+		'pwsh',
+		'run_code',
+		'create_goal',
+		'swarm_board',
+		'subagent_scout',
+	]) {
+		assert.match(guard({ agent, name, arguments: {} }), /readonly-guard/, name);
+	}
+	agent.session.append('sandbox/mode', { mode: 'workspace-write' });
+	await listeners.get('agent/pre-step')({ agent }, () => undefined);
+	assert.equal(sandbox.resolve({ session: agent.session }).mode, 'read-only');
+});
+
+test('Dot opens once across instances, survives restart and replaces deleted sessions without losing memory', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'dot-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const sessions = new Map();
+	let creates = 0;
+	const options = {
+		directory,
+		inspect: async (id) => sessions.get(id) ?? null,
+		create: async (id) => {
+			creates++;
+			await new Promise((r) => setTimeout(r, 10));
+			const session = { cwd: '/workspace' };
+			sessions.set(id, session);
+			return session;
+		},
+	};
+	const a = createDotConcierge(options),
+		b = createDotConcierge(options);
+	const opened = await Promise.all(Array.from({ length: 12 }, (_, i) => (i % 2 ? a : b).open({})));
+	assert.equal(new Set(opened.map((x) => x.dotSessionId)).size, 1);
+	assert.equal(creates, 1);
+	await a.updateMemory('token=secret123 ' + '😀'.repeat(5000));
+	const memory = await b.memory();
+	assert.doesNotMatch(memory, /secret123|�/);
+	assert.ok(Buffer.byteLength(memory) <= 16384);
+	assert.equal(await createDotConcierge(options).boundId(), opened[0].dotSessionId);
+	sessions.delete(opened[0].dotSessionId);
+	const replacement = await b.open({});
+	assert.notEqual(replacement.dotSessionId, opened[0].dotSessionId);
+	assert.equal(await a.memory(), memory);
+	assert.equal(creates, 2);
+});
+
+test('Independent Dot registries reserve the same native identity through initial creation and replacement', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'dot-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const independent = await import('../lib/dot-concierge.js?independent-registry');
+	const sessions = new Map();
+	const options = {
+		directory,
+		inspect: async (id) => sessions.get(id) ?? null,
+		async create(id) {
+			if (sessions.has(id)) throw new Error('already created');
+			const row = { cwd: '/workspace' };
+			sessions.set(id, row);
+			return row;
+		},
+	};
+	const registries = [createDotConcierge(options), independent.createDotConcierge(options)];
+	const [a, b] = await Promise.all(registries.map((dot) => dot.open()));
+	assert.equal(a.dotSessionId, b.dotSessionId);
+	assert.equal(sessions.size, 1);
+	sessions.delete(a.dotSessionId);
+	const [c, d] = await Promise.all(registries.map((dot) => dot.open()));
+	assert.equal(c.dotSessionId, d.dotSessionId);
+	assert.notEqual(c.dotSessionId, a.dotSessionId);
+	assert.equal(sessions.size, 1);
+});
+
+test('Dot RPC requires an owner or enabled legacy loopback and only its bound agent can write memory', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'dot-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const sessions = new Map();
+	const storageFailure = new Error('Session storage unavailable');
+	class ApiSessionNotFound extends Error {}
+	const controller = {
+		async inspect(id) {
+			if (id === 'unavailable-source') throw storageFailure;
+			if (!sessions.has(id)) throw new ApiSessionNotFound();
+			return sessions.get(id);
+		},
+		async create({ sessionId, agentPreset, workspaceId }) {
+			assert.equal(workspaceId, 'dot-workspace');
+			sessions.set(sessionId, { meta: { cwd: join(directory, 'workspace'), agentPreset }, events: [] });
+			return { sessionId, agentPreset };
+		},
+		async rename({ sessionId, title }) {
+			assert.ok(sessions.has(sessionId));
+			assert.match(title, /Dot/);
+		},
+	};
+	const webServer = { host: '127.0.0.1' };
+	const services = {
+		sessionController: controller,
+		webServer,
+		agents: {
+			get(id) {
+				return { session: { append: (type, data) => sessions.get(id).events.push({ type, data }) } };
+			},
+		},
+		workspaceRegistry: {
+			async create(path) {
+				assert.equal(path, join(directory, 'workspace'));
+				return { id: 'dot-workspace', path };
+			},
+		},
+	};
+	let allowLegacy = false;
+	const ctx = { get: (name) => services[name] };
+	const dot = await createNativeDot(ctx, { directory, allowLegacy: () => allowLegacy });
+	const owner = { peer: { principal: { kind: 'owner' } } };
+	const member = { peer: { principal: { kind: 'member' } } };
+	await assert.rejects(dot.remote({}, {}), /authenticated owner/);
+	assert.deepEqual(await dot.remote(owner, { action: 'binding' }), { dotSessionId: null });
+	allowLegacy = true;
+	await assert.rejects(dot.remote(member, {}), /authenticated owner/);
+	webServer.host = '0.0.0.0';
+	await assert.rejects(dot.remote({}, {}), /authenticated owner/);
+	webServer.host = '127.0.0.1';
+	await assert.rejects(dot.remote(owner, { sessionId: 'unavailable-source' }), (error) => error === storageFailure);
+	assert.equal(sessions.size, 0);
+	const { dotSessionId, cwd } = await dot.remote({}, { sessionId: 'deleted-source' });
+	assert.equal(cwd, join(directory, 'workspace'));
+	assert.equal(sessions.size, 1);
+	const agent = { session: { id: dotSessionId, header: { agentPreset: 'pp-dot' } } };
+	await assert.rejects(dot.tool({ session: { ...agent.session, id: 'other' } }, { action: 'update' }), /bound Dot/);
+	await assert.rejects(
+		dot.tool({ session: { ...agent.session, header: { agentPreset: 'pp-build' } } }, { action: 'read' }),
+		/bound Dot/,
+	);
+	await dot.tool(agent, { action: 'update', text: 'token=secret123\nKeep the build check.' });
+	const { memory } = await dot.remote(owner, { action: 'memory' });
+	assert.doesNotMatch(memory, /secret123/);
+	assert.match(memory, /Keep the build check/);
+	assert.equal((await dot.remote(owner, {})).dotSessionId, dotSessionId);
+});
+
+test('Dot keeps reservation on failure and fails closed on storage or inspection errors', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'dot-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	let attempts = 0,
+		reserved;
+	const options = {
+		directory,
+		inspect: async () => null,
+		create: async (id) => {
+			attempts++;
+			reserved ??= id;
+			assert.equal(id, reserved);
+			if (attempts === 1) throw new Error('interrupted');
+			return { cwd: '/x' };
+		},
+	};
+	const dot = createDotConcierge(options);
+	await assert.rejects(dot.open({}), /interrupted/);
+	assert.equal((await dot.open({})).dotSessionId, reserved);
+	const broken = createDotConcierge({
+		...options,
+		inspect: async () => {
+			throw new Error('unavailable');
+		},
+	});
+	await assert.rejects(broken.open({}), /unavailable/);
+	assert.equal(attempts, 2);
+	await writeFile(join(directory, 'state.json'), '{broken');
+	await assert.rejects(dot.open({}), /Corrupt Dot state/);
+	assert.equal(attempts, 2);
+	await rm(join(directory, 'state.json'));
+	await rm(directory, { recursive: true });
+	await writeFile(directory, 'not a directory');
+	await assert.rejects(dot.open({}));
+	assert.equal(attempts, 2);
+});
