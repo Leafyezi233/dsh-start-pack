@@ -3,96 +3,66 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 import {setImmediate as tick} from 'node:timers/promises';
-async function loadStore(rpc, localStorage) {
-  const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
-  const start = source.indexOf('function createSideChatStore(ctx)');
-  const end = source.indexOf('const cardStyle =', start);
-  assert.ok(start >= 0 && end > start);
-  const timers = new Map();
-  let next = 0;
-  const store = runInNewContext('const NAMESPACE = "powerpack";\n' + source.slice(start, end) + '\ncreateSideChatStore(ctx)', {
-    ctx: { get: key => key === 'connection' ? { rpc: { call: rpc } } : undefined },
-    AbortController, localStorage,
-    setTimeout: fn => { timers.set(++next, fn); return next; },
-    clearTimeout: id => timers.delete(id),
+const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+function fixture(routes = {}) {
+  const calls=[],timers=new Map(); let next=0;
+  const body=source.slice(source.indexOf('function createSideChatStore(ctx)'),source.indexOf('const cardStyle ='));
+  const envelope=(options={})=>({targetSessionId:'main',sideSessionId:'side:1',requestId:'one',running:false,messages:[],tools:[],...options});
+  const store=runInNewContext('const NAMESPACE="powerpack";\n'+body+'\ncreateSideChatStore(ctx)',{
+    ctx:{get:key=>key==='connection'?{rpc:{call:async(path,name,payload,signal)=>{
+      assert.equal(path,'/api');const op=name.split('/').at(-1);const request=JSON.parse(JSON.stringify(payload.args.request??null));calls.push([op,request]);
+      const defaults={sidechatSessions:()=>[{id:'main'},{id:'other'}],sidechatModels:()=>({groups:[]}),
+        sidechatResolve:r=>({targetSessionId:r.targetSessionId,sideSessionId:null}),
+        sidechatAsk:()=>envelope(),sidechatPoll:()=>envelope(),sidechatReset:r=>({accepted:true,targetSessionId:r.targetSessionId})};
+      assert.ok(routes[op]||defaults[op],name);
+      return {ok:true,value:await (routes[op]||defaults[op])(request,signal)};
+    }}}:undefined},AbortController,
+    setTimeout:fn=>{timers.set(++next,fn);return next;},clearTimeout:id=>timers.delete(id),
   });
-  return { store, timers };
+  const open=async()=>{store.bind('main',{title:'A'});store.authorize('owner');await store.open()};
+  const fire=async()=>{const [key,fn]=[...timers.entries()][0];timers.delete(key);fn();await tick()};
+  return {store,calls,timers,open,fire,envelope};
 }
-const plain=x=>JSON.parse(JSON.stringify(x));
-test('classic client opens, sends only sidechat RPCs, polls incrementally, then closes',async()=>{const calls=[],polls=[{running:true,messages:[{role:'assistant',text:'partial'}],tools:[]},{running:false,messages:[{role:'assistant',text:'complete'}],tools:[{tool:'read',state:'complete'}]}];const {store,timers}=await loadStore(async(path,method,payload)=>{assert.equal(path,'/api');calls.push([method,plain(payload)]);switch(method){case 'powerpack/sidechatSessions':return {ok:true,value:[{id:'main',preset:'pp-build'}]};case 'powerpack/sidechatAsk':return {ok:true,value:{sideSessionId:'side:1'}};case 'powerpack/sidechatPoll':return {ok:true,value:polls.shift()};case 'powerpack/sidechatClose':return {ok:true,value:true};default:assert.fail(method);}});let updates=0;const unsubscribe=store.subscribe(()=>updates++);await store.open();assert.equal(store.getSnapshot().target,'main');await store.ask('progress?');assert.equal(store.getSnapshot().busy,true);assert.equal(store.getSnapshot().messages[0].text,'partial');assert.deepEqual(calls.find(([method])=>method.endsWith("Ask")),["powerpack/sidechatAsk",{args:{request:{targetSessionId:'main',prompt:'progress?'}}}]);const [key,fn]=[...timers.entries()][0];timers.delete(key);fn();await tick();assert.equal(store.getSnapshot().busy,false);assert.equal(store.getSnapshot().messages[0].text,'complete');await store.close();assert.equal(store.getSnapshot().open,false);assert.equal(calls.at(-1)[0],'powerpack/sidechatClose');assert.ok(updates>3);unsubscribe();store.dispose();});
-test('closing while admission is in flight disposes late sidecar and does not resurrect UI',async()=>{let settle;const calls=[];const {store}=await loadStore(async(_p,method,payload)=>{calls.push([method,plain(payload)]);if(method.endsWith('Sessions'))return {ok:true,value:[{id:'main'}]};if(method.endsWith('Ask'))return new Promise(resolve=>settle=resolve);if(method.endsWith('Close'))return {ok:true,value:true};assert.fail(method);});await store.open();const pending=store.ask('question');await tick();await store.close();settle({ok:true,value:{sideSessionId:'late'}});await pending;assert.equal(store.getSnapshot().open,false);assert.equal(store.getSnapshot().id,null);assert.deepEqual(calls.at(-1),['powerpack/sidechatClose',{args:{request:{sideSessionId:'late'}}}]);});
-test('client rejects unauthorized gateway and never sends main-session followup',async()=>{const calls=[];const {store}=await loadStore(async(_p,method)=>{calls.push(method);return {ok:false};});await store.open();assert.equal(store.getSnapshot().phase,'offline');await store.ask('ignored');assert.deepEqual(calls,['powerpack/sidechatSessions','powerpack/sidechatModels']);const a=store.claim('header'),b=store.claim('dom');assert.equal(store.getSnapshot().location,'header');a();assert.equal(store.getSnapshot().location,'dom');b();assert.equal(store.getSnapshot().location,'page');await store.close();});
-
-test('closing aborts the in-flight poll and disposes the live companion', async () => {
-  let pollSignal;
-  const methods = [];
-  const { store, timers } = await loadStore(async (_path, method, _payload, signal) => {
-    methods.push(method.split('/')[1]);
-    if (method.endsWith('Sessions')) return { ok: true, value: [{ id: 'main' }, { id: 'other' }] };
-    if (method.endsWith('Ask')) return { ok: true, value: { sideSessionId: 'side:1' } };
-    if (method.endsWith('Close')) return { ok: true, value: true };
-    assert.ok(method.endsWith('Poll'));
-    pollSignal = signal;
-    return new Promise((_, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
-  });
-  await store.refresh();
-  assert.deepEqual(methods, []);
-  await store.open();
-  const asking = store.ask('progress?');
-  await tick();
-  await store.select('other');
-  assert.equal(store.getSnapshot().target, 'main');
-  const closing = store.close();
-  assert.equal(pollSignal.aborted, true);
-  await Promise.all([asking, closing]);
-  assert.deepEqual(methods, ['sidechatSessions', 'sidechatModels', 'sidechatAsk', 'sidechatPoll', 'sidechatClose']);
-  assert.equal(timers.size, 0);
-  assert.equal(store.getSnapshot().phase, 'idle');
+test('explicit binding resolves before sending, polls only exact instance, and collapse does not delete it',async()=>{
+  let count=0;const f=fixture({sidechatPoll:()=>f.envelope({running:++count===1,messages:[{role:'assistant',text:count===1?'partial':'complete'}]})});
+  await f.open();assert.equal(f.store.getSnapshot().target,'main');await f.store.ask('progress?');
+  assert.deepEqual(f.calls.find(([x])=>x==='sidechatAsk')[1],{targetSessionId:'main',sideSessionId:null,expectedRequestId:null,prompt:'progress?'});
+  assert.equal(f.store.getSnapshot().messages[0].text,'partial');await f.fire();
+  assert.equal(f.store.getSnapshot().messages[0].text,'complete');
+  f.store.close();assert.equal(f.store.getSnapshot().open,false);assert.equal(f.store.getSnapshot().id,'side:1');
+  assert.equal(f.calls.some(([m])=>m==='sidechatClose'),false);
 });
-
-test('model changes clear the old sidecar and persist only catalog choices', async () => {
-  const provider = 'proxy:one', model = 'family/name:v2';
-  const key = JSON.stringify([provider, model]);
-  const data = new Map([['powerpack.sidechat.model', 'removed']]);
-  const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) };
-  const calls = [];
-  let running = true;
-  let groups = [{ id: provider, name: 'Proxy', models: [{ id: model, name: 'Name' }] }];
-  const { store, timers } = await loadStore(async (_path, method, payload) => {
-    calls.push([method, plain(payload)]);
-    if (method.endsWith('Sessions')) return { ok: true, value: [{ id: 'main' }] };
-    if (method.endsWith('Models')) return { ok: true, value: { groups } };
-    if (method.endsWith('Ask')) return { ok: true, value: { sideSessionId: 'side:1' } };
-    if (method.endsWith('Poll')) return { ok: true, value: { running, messages: [{ role: 'assistant', text: 'old' }],
-      tools: [{ tool: 'read', state: 'complete' }] } };
-    if (method.endsWith('Close')) return { ok: true, value: true };
-    assert.fail(method);
-  }, storage);
-  await store.open();
-  assert.equal(store.getSnapshot().modelKey, '');
-  assert.equal(data.get('powerpack.sidechat.model'), '');
-  await store.ask('old route');
-  await store.selectModel(key);
-  assert.equal(store.getSnapshot().modelKey, '');
-  running = false;
-  [...timers.values()][0]();
-  await tick();
-  const switchModel = store.selectModel(key);
-  assert.deepEqual(plain(store.getSnapshot().messages), []);
-  assert.deepEqual(plain(store.getSnapshot().tools), []);
-  assert.equal(store.getSnapshot().id, null);
-  assert.equal(data.get('powerpack.sidechat.model'), key);
-  await switchModel;
-  assert.deepEqual(calls.at(-1), ['powerpack/sidechatClose', { args: { request: { sideSessionId: 'side:1' } } }]);
-  await store.ask('new route');
-  assert.deepEqual(calls.findLast(([method]) => method.endsWith('Ask'))[1],
-    { args: { request: { targetSessionId: 'main', prompt: 'new route', modelSelection: { provider, model } } } });
-  await store.close();
-  await store.open();
-  assert.equal(store.getSnapshot().modelKey, key);
-  await store.close();
-  groups = [];
-  await store.open();
-  assert.equal(store.getSnapshot().modelKey, '');
-  assert.equal(data.get('powerpack.sidechat.model'), '');
+test('late admission after collapse stays on host; reopening resolves to that exact instance without resending',async()=>{
+  let settle,started=false;
+  const f=fixture({sidechatAsk:()=>new Promise(r=>{settle=x=>{started=true;r(x)}}),
+    sidechatResolve:r=>started?f.envelope({messages:[{role:'assistant',text:'late'}]}):({targetSessionId:r.targetSessionId,sideSessionId:null})});
+  await f.open();const ask=f.store.ask('one');f.store.close();settle(f.envelope());await ask;
+  assert.equal(f.store.getSnapshot().open,false);
+  await f.store.open();assert.equal(f.store.getSnapshot().messages[0].text,'late');
+  assert.equal(f.calls.filter(([m])=>m==='sidechatAsk').length,1);
+});
+test('revoked authority forgets private drafts, and no-sidechat binding never sends main-session followup',async()=>{
+  const f=fixture();await f.open();f.store.setDraft('private');f.store.authorize(null);
+  await f.store.ask('cannot send');assert.equal(f.store.getSnapshot().draft,'');assert.equal(f.store.getSnapshot().open,false);
+  assert.ok(f.calls.every(([m])=>m.startsWith('sidechat')));assert.equal(f.calls.some(([m])=>m==='sidechatAsk'),false);
+});
+test('switching conversations aborts old poll; late events cannot overwrite another draft',async()=>{
+  let signal;
+  const f=fixture({sidechatPoll:(_r,s)=>new Promise((_,reject)=>{signal=s;s.addEventListener('abort',()=>reject(s.reason),{once:true})})});
+  await f.open();const sending=f.store.ask('A question');await tick();f.store.bind('other',{title:'B'});await sending;
+  assert.ok(signal.aborted);await tick();f.store.setDraft('B draft');
+  assert.equal(f.store.getSnapshot().target,'other');assert.equal(f.store.getSnapshot().draft,'B draft');
+  assert.equal(f.store.getSnapshot().messages.length,0);
+  f.store.close();assert.equal(f.timers.size,0);
+});
+test('model reset is guarded by instance and request and preserves private unsent draft',async()=>{
+  const provider='proxy:one',id='family/name:v2',model=JSON.stringify([provider,id]);
+  const f=fixture({sidechatModels:()=>({groups:[{id:provider,models:[{id}]}]}),
+    sidechatPoll:()=>f.envelope({messages:[{role:'assistant',text:'previous'}]})});
+  await f.open();await f.store.ask('old question');f.store.setDraft('new draft');
+  await f.store.selectModel('unknown');assert.equal(f.store.getSnapshot().modelKey,'');
+  await f.store.selectModel(model);
+  assert.deepEqual(f.calls.find(([m])=>m==='sidechatReset')[1],{targetSessionId:'main',sideSessionId:'side:1',requestId:'one'});
+  assert.equal(f.store.getSnapshot().id,null);assert.equal(f.store.getSnapshot().draft,'new draft');
+  assert.equal(f.store.getSnapshot().modelKey,model);assert.equal(f.store.getSnapshot().messages.length,0);
 });

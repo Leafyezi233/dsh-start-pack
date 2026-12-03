@@ -167,6 +167,11 @@ try {
       assert.equal(first.cwd, cwd);
       assert.equal((await callDot({})).dotSessionId, first.dotSessionId);
       const agent = root.agents.get(first.dotSessionId);
+      console.log('Dot native capabilities (presence only): ' + JSON.stringify({
+        followup: typeof agent.followup === 'function', steer: typeof agent.steer === 'function',
+        cancel: typeof agent.cancel === 'function', whenIdle: typeof agent.whenIdle === 'function',
+        inbox: Boolean(agent.inbox),
+      }));
       const tools = new Set(listPresetTools(agent.ctx.tools, agent).map(({ name }) => name));
       for (const name of ['swarm_board', 'dot_memory', 'subagent_scout', 'subagent_coder', 'subagent_verifier']) {
         assert.ok(tools.has(name), `dot is missing ${name}`);

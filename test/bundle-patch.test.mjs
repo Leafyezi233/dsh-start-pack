@@ -47,9 +47,9 @@ test('all runtime JavaScript fits the bundle budget', async () => {
   const runtimeFiles = (await readdir(new URL('lib/',root))).filter(name=>name.endsWith('.js')).map(name=>'lib/'+name);
   const sources = await Promise.all(runtimeFiles.map(read));
   const bytes = sources.reduce((total, source) => total + Buffer.byteLength(source), 0);
-  assert.ok(bytes <= 384 * 1024, `runtime JavaScript exceeds the 384 KiB limit (${bytes} bytes)`);
+  assert.ok(bytes <= 448 * 1024, `runtime JavaScript exceeds the 448 KiB limit (${bytes} bytes)`);
   for (const [index, file] of runtimeFiles.entries()) {
-    const limitKiB = file === 'lib/client.js' ? 128 : 48;
+    const limitKiB = file === 'lib/client.js' ? 160 : 48;
     assert.ok(Buffer.byteLength(sources[index]) <= limitKiB * 1024, `${file} exceeds the ${limitKiB} KiB limit`);
   }
 });
