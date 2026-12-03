@@ -151,12 +151,16 @@ test("the settings controls write host form operations and honor read-only forms
   };
   const inputs = () => [...elements(draw("page", form))].filter(({ type }) => type === "input");
   assert.match([...elements(draw("page", form))].join(" "), /pp-review always run in a read-only sandbox/);
-  const [toggle, count] = inputs();
+  const toggle = inputs().find(({ props }) => /Pin legacy explore/.test(props['aria-label']));
+  const count = inputs().find(({ props }) => props['aria-label'] === 'Retained audit events');
+  const hud = [...elements(draw("page", form))].find(node => node.type === "select" && node.props.value === "warn-only");
   await toggle.props.onChange({ currentTarget: { checked: false } });
   await count.props.onBlur({ currentTarget: { valueAsNumber: 50, validity: { valid: true } } });
+  await hud.props.onChange({ currentTarget: { value: "always" } });
   assert.deepEqual(operations, [
     { op: "set", path: ["pinExploreSubagentReadonly"], value: false },
     { op: "set", path: ["auditRingSize"], value: 50 },
+    { op: "set", path: ["headerWatermarkHud"], value: "always" },
   ]);
   form.state.writable = false;
   assert.ok(inputs().every(({ props }) => props.disabled));
@@ -180,7 +184,9 @@ test("all settings surfaces register and use the host's shared form when props o
   assert.equal(slots.get("plugins.bundle.config").options.key, "@local/dsh-powerpack");
   assert.equal(slots.get("plugins.row.config").options.key, "@local/dsh-powerpack#powerpack");
   for (const name of ["settings.section", "plugins.bundle.config", "plugins.row.config", "plugins.item"]) {
-    const [toggle, ring] = [...elements(draw("page", undefined, name))].filter(node => node.type === "input");
+    const inputs = [...elements(draw("page", undefined, name))].filter(node => node.type === "input");
+    const toggle = inputs.find(({ props }) => /Pin legacy explore/.test(props['aria-label']));
+    const ring = inputs.find(({ props }) => props['aria-label'] === 'Retained audit events');
     assert.equal(toggle.props.type, "checkbox", name);
     assert.equal(ring.props.defaultValue, 125, name);
     await ring.props.onBlur({ currentTarget: { valueAsNumber: 50, validity: { valid: true } } });
@@ -209,6 +215,7 @@ test("a launcher checks authorization without scheduling a status poll", async (
 test("Markdown builds inert text and its limited formatting with DOM nodes", () => {
   const source = read(manifest.exports["./client"]);
   assert.doesNotMatch(source, /\b(?:innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML)\b/);
+  assert.doesNotMatch(source, /[💬🛠✦⚙▾↑■●]/u);
   const start = source.indexOf("function makeElement(");
   const markdown = source.indexOf("function renderMarkdown(");
   const context = runInNewContext(source.slice(start, source.indexOf("function mountGauge", start))

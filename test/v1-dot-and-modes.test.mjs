@@ -10,6 +10,9 @@ test('Chat pins the native read-only sandbox and limits tools to reads', async (
 	const fixture = await loadHost();
 	t.after(fixture.dispose);
 	const { ctx, listeners } = createHost(fixture.anchor);
+	assert.equal(fixture.plugin.Config({}).headerWatermarkHud.get(), 'warn-only');
+	assert.equal(fixture.plugin.Config({ headerWatermarkHud: 'always' }).headerWatermarkHud.get(), 'always');
+	assert.throws(() => fixture.plugin.Config({ headerWatermarkHud: 'invalid' }), /allowed value/);
 	await fixture.plugin.apply(ctx, fixture.plugin.Config({}));
 	const agent = createAgent(ctx, { id: 'chat', agentPreset: 'pp-chat' });
 	await listeners.get('agent/created')({ agent });
@@ -138,12 +141,16 @@ test('Dot RPC requires an owner or enabled legacy loopback and only its bound ag
 	const dot = await createNativeDot(ctx, { directory, allowLegacy: () => allowLegacy });
 	const owner = { peer: { principal: { kind: 'owner' } } };
 	const member = { peer: { principal: { kind: 'member' } } };
+	const writeMemory = (invocation, text) => dot.remote(invocation, { action: 'updateMemory', text });
 	await assert.rejects(dot.remote({}, {}), /authenticated owner/);
+	await assert.rejects(writeMemory({}, 'blocked'), /authenticated owner/);
 	assert.deepEqual(await dot.remote(owner, { action: 'binding' }), { dotSessionId: null });
 	allowLegacy = true;
 	await assert.rejects(dot.remote(member, {}), /authenticated owner/);
+	await assert.rejects(writeMemory(member, 'blocked'), /authenticated owner/);
 	webServer.host = '0.0.0.0';
 	await assert.rejects(dot.remote({}, {}), /authenticated owner/);
+	await assert.rejects(writeMemory({}, 'blocked'), /authenticated owner/);
 	webServer.host = '127.0.0.1';
 	await assert.rejects(dot.remote(owner, { sessionId: 'unavailable-source' }), (error) => error === storageFailure);
 	assert.equal(sessions.size, 0);
@@ -160,6 +167,25 @@ test('Dot RPC requires an owner or enabled legacy loopback and only its bound ag
 	const { memory } = await dot.remote(owner, { action: 'memory' });
 	assert.doesNotMatch(memory, /secret123/);
 	assert.match(memory, /Keep the build check/);
+	await assert.rejects(writeMemory(owner, null), /requires text/);
+	let injected;
+	dot.inject({
+		ctx: {
+			get: () => ({
+				context: ({ text }) => {
+					injected = text;
+				},
+			}),
+		},
+	});
+	const edited = await writeMemory(owner, 'token=another-secret\nUpdated note\n' + '界😊'.repeat(6000));
+	assert.doesNotMatch(edited.memory, /another-secret|\uFFFD/);
+	assert.ok(Buffer.byteLength(edited.memory) <= 16 * 1024);
+	assert.ok(Buffer.byteLength(edited.memory) > 16 * 1024 - 4);
+	assert.ok(injected().endsWith(edited.memory));
+	assert.deepEqual(await dot.remote(owner, { action: 'memory' }), edited);
+	assert.deepEqual(await writeMemory({}, ''), { memory: '' });
+	assert.equal(injected(), '');
 	assert.equal((await dot.remote(owner, {})).dotSessionId, dotSessionId);
 });
 

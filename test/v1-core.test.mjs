@@ -40,4 +40,41 @@ test('native sandbox pin fails closed and sidechat additionally requires approva
 test('SideChat requires authorization, verified sandbox, independent handle and expiry',async()=>{let now=0,disposed=0,mainWrites=0;const main={session:{id:'main',header:{agentPreset:'pp-build'},events:[{seq:1,type:'tool/result',data:{toolName:'read',raw:'secret'}}]}};const snapshot=buildMainSessionSnapshot(main);assert.doesNotMatch(JSON.stringify(snapshot),/secret/);const manager=createSideChatManager({authorize:async(a,t)=>a==='owner'&&t==='main',create:async({id})=>({id}),policy:()=>({mode:'read-only',approval:'never'}),snapshot:async()=>snapshot,run:async(h,msg,emit)=>{assert.match(h.id,/sidechat:/);assert.match(msg,/User question/);emit('safe');},dispose:async()=>{disposed++;}},{idleMs:20,now:()=>now});await assert.rejects(manager.ask('other',{targetSessionId:'main',prompt:'hi'}),/denied/);const {sideSessionId}=await manager.ask('owner',{targetSessionId:'main',prompt:'hi'});await delay(1);assert.equal((await manager.poll('owner',sideSessionId)).messages.at(-1).text,'safe');await assert.rejects(manager.poll('other',sideSessionId),/unknown/);now=21;await manager.sweep();assert.equal(disposed,1);assert.equal(mainWrites,0);assert.equal(main.session.events.length,1);});
 test('SideChat unsafe native policy disposes handle before any turn',async()=>{let disposed=0;const m=createSideChatManager({authorize:async()=>true,create:async()=>({}),policy:()=>({mode:'workspace-write',approval:'never'}),dispose:async()=>{disposed++;},run:()=>assert.fail('must not run')});await assert.rejects(m.ask('owner',{targetSessionId:'main',prompt:'hello'}),/read-only/);assert.equal(disposed,1);});
 test('commands gracefully degrade and register all five names with native API',()=>{assert.equal(installCommands({get:()=>null},{}).available,false);const names=[];let disposed=0;const ctx={get:()=>({register(def){names.push(def.name);return ()=>disposed++;}})};const c=installCommands(ctx,{});assert.equal(c.available,true);assert.deepEqual(names,['pp-status','pp-swarm','pp-audit','pp-handoff','pp-resume']);c.dispose();assert.equal(disposed,5);});
+
+test('status, swarm, audit and resume show Markdown and retain their JSON interfaces', async (t) => {
+  const { store, cwd } = await workspace(t);
+  const handlers = new Map();
+  const ctx = { commands: { register({ name, handler }) { handlers.set(name, handler); } } };
+  const agent = { session: { id: 'command-test', header: { cwd } }, ctx: { get: () => ({ resolve: () => ({ mode: 'workspace-write' }) }) } };
+  const status = { preset: 'pp-build', compaction: 'active', context: { ratio: .762 }, activeSubagents: 2, verification: { completionIssue: 'missing evidence' } };
+  const swarm = { tasks: [{ id: 'review', role: 'verifier', status: 'completed', writeScopes: [], verified: true }] };
+  const events = [{ type: 'audit_gate', timestamp: 1, tool: 'edit' }, { type: 'image_offload_switch', timestamp: 2, offloaded: 2, kept: 1 }];
+  installCommands(ctx, { store, statusFor: () => status, swarm: { snapshotFor: () => swarm }, auditFor: () => events });
+  const call = (name, rawInput = '') => handlers.get(name)({ agent, rawInput });
+  const text = async (name, input) => {
+    const reply = await call(name, input);
+    assert.equal(reply.kind, 'success', reply.text);
+    return reply.text;
+  };
+  assert.match(await text('pp-status'), /Workspace|workspace-write/);
+  assert.match(await text('pp-status'), /76\.2%.*active/);
+  assert.match(await text('pp-status'), /missing evidence/);
+  assert.match(await text('pp-swarm'), /review.*verifier.*completed.*Read-only.*passed/);
+  assert.match((await text('pp-audit')).split('\n')[1], /image\\_offload.*Offloaded 2, kept 1/);
+  for (const [name, value] of [['pp-status', status], ['pp-swarm', swarm], ['pp-audit', events]]) {
+    assert.deepEqual(JSON.parse(await text(name, '--json')), value);
+    assert.match((await call(name, 'invalid')).text, /--json/);
+  }
+  assert.equal((await text('pp-resume')), 'No project checkpoints saved. Use /pp-handoff to save one.');
+  await saveCheckpoint(store, cwd, { sessionId: 'test', preset: 'pp-build', gitBranch: 'fixture-branch', title: 'Test summary' });
+  assert.match(await text('pp-resume'), /1\. .*fixture-branch.*Test summary/);
+  const [checkpoint] = JSON.parse(await text('pp-resume', '--json'));
+  assert.equal(checkpoint.title, 'Test summary');
+  assert.equal(Object.hasOwn(checkpoint, 'gitBranch'), false);
+  assert.match((await call('pp-resume', '99')).text, /Checkpoint not found/);
+  assert.match((await call('pp-resume', '--unknown')).text, /checkpoint ID/);
+  assert.match((await call('pp-resume', '1')).text, /host cannot restore/i);
+  installCommands(ctx, { store }, { crossSession: false });
+  assert.match((await call('pp-resume')).text, /disabled.*Settings/);
+});
 test('presets generator provides twelve primary presets and one legacy compatibility entry',async()=>{assert.equal(definitions.filter(d=>!d.legacy).length,12);await syncPresets({check:true});for(const [i,d] of definitions.entries()){const y=renderPreset(d,i);assert.doesNotMatch(y,/isolate:\s*\n\s*fs: true|dsh-fs-local/);assert.match(y,new RegExp(`mode: ${d.brief||d.native?'native':'ptc'}`));assert.match(y,new RegExp(`thresholdChars: ${d.brief?4096:10240}`));assert.ok(!/\{\{(?!model\}\})/.test(y));}});

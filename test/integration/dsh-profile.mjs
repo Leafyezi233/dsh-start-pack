@@ -295,14 +295,35 @@ try {
         assert.equal(root.permissionPresets.current(agent.session), 'readonly-batch');
       }
       if (preset === 'pp-brief') {
+        const nonOwner = root.connection.createPeer?.({ principal: { kind: 'fixture' } });
+        try {
+          const readHud = sessionId => gateway.dispatchRpc('powerpack/status', { args: { request: { sessionId } } },
+            AbortSignal.timeout(8000), nonOwner ?? root.connection.operator);
+          const status = await readHud(agent.session.id);
+          if (!nonOwner) {
+            assert.equal(status.ok, true, JSON.stringify(status.error));
+            assert.equal(status.value.sessions, undefined, 'the caller must not receive the bulk session list');
+            assert.equal(status.value.hudSession.id, agent.session.id);
+            assert.deepEqual(Object.keys(status.value.hudSession).sort(), ['activeSubagents', 'compaction', 'context', 'id', 'imageOffload', 'swarm', 'verification']);
+            assert.equal((await readHud(randomUUID())).value.hudSession, undefined);
+            console.log('Legacy HUD receives one native-readable session without opting in to SideChat or Dot.');
+          } else {
+            assert.equal(status.ok, false, 'modern host without owner auth must fail closed');
+            assert.equal(status.error.code, 'remote-access/denied');
+          }
+        } finally {
+          await nonOwner?.dispose();
+        }
         const invoke = async line => {
           const execution = await root.commands.execute(agent, line, [], AbortSignal.timeout(10000));
           assert.equal(execution?.result?.kind, 'success', execution?.result?.text ?? line);
           return execution.result.text;
         };
-        assert.equal(JSON.parse(await invoke('/pp-status')).preset, preset);
+        assert.match(await invoke('/pp-status'), /## Powerpack status/);
+        assert.equal(JSON.parse(await invoke('/pp-status --json')).preset, preset);
         await invoke('/pp-handoff');
-        assert.ok(JSON.parse(await invoke('/pp-resume')).some(entry => entry.sessionId === agent.session.id));
+        assert.match(await invoke('/pp-resume'), /Use `\/pp-resume <number>` to restore/);
+        assert.ok(JSON.parse(await invoke('/pp-resume --json')).some(entry => entry.sessionId === agent.session.id));
         await invoke('/pp-resume 1');
         assert.equal(await promptHash(), before);
       }
@@ -312,6 +333,7 @@ try {
   }
 
   const status = await root.get('powerpack').status();
+  assert.equal(status.headerWatermarkHud, 'warn-only');
   assert.equal(status.compaction, biliActive ? 'active' : fallback ? 'native' : 'billion-required');
   assert.equal(status.skillCount, 7);
   assert.equal(status.audit.counts.fs_guard, 1);
