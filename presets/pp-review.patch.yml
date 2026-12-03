@@ -6,7 +6,7 @@
         id: pp-review
         name: 只读审计与调研
         description: 严格只读审查与调研
-        order: 21
+        order: 30
         plugins:
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'

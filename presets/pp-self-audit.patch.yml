@@ -6,7 +6,7 @@
         id: pp-self-audit
         name: 自审核编码
         description: 交付前验证最新修改
-        order: 26
+        order: 120
         plugins:
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'

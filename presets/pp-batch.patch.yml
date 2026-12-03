@@ -6,7 +6,7 @@
         id: pp-batch
         name: 无人值守批处理
         description: Goal 驱动的开发和验证循环
-        order: 22
+        order: 170
         plugins:
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'

@@ -6,7 +6,7 @@
         id: pp-swarm-full
         name: 工程蜂群
         description: 侦察、编码及独立验证
-        order: 29
+        order: 40
         plugins:
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'

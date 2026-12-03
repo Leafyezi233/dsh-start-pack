@@ -7,6 +7,8 @@ import { apply, listPresetTools } from '../lib/preset-kit.js';
 
 import { definitions, presetNames } from '../scripts/sync-presets.mjs';
 
+const definitionId = (preset) => preset.slice(3);
+
 function fixture() {
   const host = new Map(['acp_status', 'comfyui_image', 'team_new', 'web_fetch', 'read']
     .map((name) => [name, { name }]));
@@ -205,8 +207,8 @@ test('brief removes plugin chatter and preserves user, instructions, and skill m
   assert.throws(() => apply(ctx, { section: 'Now: {{timestamp}}' }), /only the \{\{model\}\}/u);
 });
 
-test('all eleven patches use host services and keep compaction and delegation wiring consistent', async () => {
-  assert.equal(presetNames.length, 11);
+test('all thirteen patches use host services and keep compaction and delegation wiring consistent', async () => {
+  assert.equal(presetNames.length, 13);
   for (const [index, preset] of presetNames.entries()) {
     const patch = await readFile(new URL(`../presets/${preset}.patch.yml`, import.meta.url), 'utf8');
     const expressions = {
@@ -218,10 +220,10 @@ test('all eleven patches use host services and keep compaction and delegation wi
     const [{ insert: [row] }] = parsed.toJS();
     assert.equal(row.id, `preset-${preset}`);
     assert.equal(row.config.id, preset);
-    assert.equal(row.config.order, 20 + index);
+    assert.equal(row.config.order, ({ chat: 10, build: 20, review: 30, 'swarm-full': 40, dot: 50, architect: 110, 'self-audit': 120, 'swarm-scout': 130, 'swarm-lite': 140, 'swarm-auto': 150, brief: 160, batch: 170, delegate: 180 })[definitionId(preset)]);
     assert.deepEqual(row.inject, ['ppCompactionGate']);
     const plugins = new Map(row.config.plugins.map((plugin) => [plugin.id, plugin]));
-    assert.equal(plugins.get('tool-presentation').config.mode, preset === 'pp-brief' ? 'native' : 'ptc');
+    assert.equal(plugins.get('tool-presentation').config.mode, ['pp-brief', 'pp-chat'].includes(preset) ? 'native' : 'ptc');
     const instructions = plugins.get('agent-instructions').config;
     assert.deepEqual(instructions.instructionFileCandidates, ['AGENTS.md', 'CLAUDE.md', 'MEMORY.md']);
     assert.deepEqual(instructions.localInstructionFileCandidates, ['AGENTS.local.md', 'CLAUDE.local.md', 'MEMORY.local.md']);
@@ -235,6 +237,16 @@ test('all eleven patches use host services and keep compaction and delegation wi
     assert.equal(plugins.has('delegation'), Boolean(definition.roles));
     assert.equal(Boolean(plugins.get('powerpack-runtime-tools')?.config.board), Boolean(definition.board));
     if (definition.readonly) assert.ok(kit.denyGuard.readonlyTransport);
+    if (preset === 'pp-chat') {
+      for (const id of ['delegation', 'tool-bash', 'tool-pwsh', 'tool-jobs', 'planning', 'tool-goal', 'tool-todo', 'powerpack-runtime-tools']) assert.ok(!plugins.has(id), id);
+      for (const name of ['read', 'read_image', 'glob', 'grep', 'web_search', 'web_fetch']) assert.ok(kit.denyGuard.allow.includes(name), name);
+      for (const name of ['write', 'edit', 'bash', 'swarm_board']) assert.ok(!kit.denyGuard.allow.includes(name), name);
+    }
+    if (preset === 'pp-dot') {
+      assert.equal(plugins.get('powerpack-runtime-tools').config.dotMemory, true);
+      assert.deepEqual(definition.roles, ['scout', 'coder', 'verifier']);
+      assert.ok(definition.board && definition.audit);
+    }
     if (preset === 'pp-review') {
       assert.ok(!plugins.has('delegation') && !plugins.has('tool-bash') && !plugins.has('tool-pwsh'));
     }

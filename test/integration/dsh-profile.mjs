@@ -23,7 +23,7 @@ process.env.DSH_HOME = join(home, 'dsh');
 process.env.DSH_TELEMETRY_DISABLED = '1';
 const profileName = 'powerpack-test';
 const profileDir = join(process.env.DSH_HOME, 'profiles', profileName);
-const presets = ["pp-build","pp-review","pp-batch","pp-delegate","pp-brief","pp-architect","pp-self-audit","pp-swarm-scout","pp-swarm-lite","pp-swarm-full","pp-swarm-auto"];
+const presets = ["pp-chat","pp-dot","pp-build","pp-review","pp-batch","pp-delegate","pp-brief","pp-architect","pp-self-audit","pp-swarm-scout","pp-swarm-lite","pp-swarm-full","pp-swarm-auto"];
 const sandboxModes = {
   'read-only': ['read-only', 'ask'],
   'workspace-write': ['workspace-write', 'ask'],
@@ -63,7 +63,7 @@ try {
   const { initializeProfileFromDefault, runProfile } = await fromHost('@deepseek-ai/dsh/profile-boot');
   const { getDshRuntimeVersion, loadLayeredEnv } = await fromHost('@deepseek-ai/dsh-app-boot');
   const { assembleContextFor } = await fromHost('@deepseek-ai/dsh-agent');
-  const { renderPrompt } = await fromHost('@deepseek-ai/dsh-system-prompt');
+  const { renderPrompt, renderContextSnapshot } = await fromHost('@deepseek-ai/dsh-system-prompt');
   initializeProfileFromDefault(profileName, 'web');
   const manifestPath = join(profileDir, 'package.json');
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
@@ -144,7 +144,38 @@ try {
   assert.equal(skill?.name, 'dsh-bundle-packaging');
 
   console.log('SideChat native RPC ' + await verifySideChatRpc(root, fromHost, cwd));
-  for (const preset of presets) {
+  const gateway = root.get('typertGateway');
+  const dotRpc = (request, peer) => gateway.dispatchRpc(
+    'powerpack/dotSession', { args: { request } }, AbortSignal.timeout(8000), peer,
+  );
+  assert.equal((await dotRpc({ action: 'binding' }, root.connection.operator)).ok, false);
+  if (typeof root.connection.createPeer === 'function') {
+    const peer = root.connection.createPeer({ principal: { kind: 'owner' } });
+    try {
+      const workspace = await root.workspaceRegistry.create(cwd);
+      const callDot = async request => {
+        const result = await dotRpc(request, peer);
+        assert.equal(result.ok, true, JSON.stringify(result.error));
+        return result.value;
+      };
+      const first = await callDot({ workspaceId: workspace.id });
+      assert.equal(first.cwd, cwd);
+      assert.equal((await callDot({})).dotSessionId, first.dotSessionId);
+      const agent = root.agents.get(first.dotSessionId);
+      const tools = new Set(listPresetTools(agent.ctx.tools, agent).map(({ name }) => name));
+      for (const name of ['swarm_board', 'dot_memory', 'subagent_scout', 'subagent_coder', 'subagent_verifier']) {
+        assert.ok(tools.has(name), `dot is missing ${name}`);
+      }
+      const saved = await root.get('ppRuntime').dotMemory(agent, { action: 'update', text: 'Use the integration fixture.' });
+      assert.deepEqual(await callDot({ action: 'memory' }), saved);
+      const assembly = await agent.ctx.systemPrompt.assemble(assembleContextFor(agent, AbortSignal.timeout(5000)));
+      assert.match(renderContextSnapshot(assembly), /Use the integration fixture\./);
+      console.log('Dot native owner RPC, persistence, tool composition and memory context passed.');
+    } finally {
+      await peer.dispose();
+    }
+  }
+  for (const preset of presets.filter((id) => id !== 'pp-dot')) {
     const row = await root.agentPresets.resolve(preset);
     assert.ok(!row.broken, row.broken);
     const { agent, dispose } = await root.agents.create({
@@ -158,7 +189,7 @@ try {
       const tools = new Set(listPresetTools(runtime, agent).map(({ name }) => name));
       const ptc = runtime.modeFor ? runtime.modeFor(agent) === 'ptc'
         : runtime.getAll(agent).some(({ name }) => name === 'run_code');
-      assert.equal(ptc, !['pp-brief', 'pp-self-audit'].includes(preset));
+      assert.equal(ptc, !['pp-brief', 'pp-self-audit', 'pp-chat'].includes(preset));
       const guardReason = (name) => {
         const execution = { agent, name, arguments: {} };
         return runtime.guardReason ? runtime.guardReason(execution) : runtime.checkGuards(execution)?.reason;
@@ -174,14 +205,24 @@ try {
       for (const name of tools) {
         assert.ok(!name.startsWith('team_'), `${preset} exposes legacy team tool ${name}`);
       }
-      if (['pp-review', 'pp-architect', 'pp-swarm-scout'].includes(preset)) {
+      if (['pp-review', 'pp-architect', 'pp-swarm-scout', 'pp-chat'].includes(preset)) {
         assert.equal(root.approval.effectivePolicy(agent.session), 'ask');
         assert.equal(root.sandboxPolicy.resolve({ session: agent.session }).mode, 'read-only');
-        assert.equal(guardReason('run_code'), undefined);
+        if (preset !== 'pp-chat') assert.equal(guardReason('run_code'), undefined);
         root.permissionPresets.set(agent.session, 'read-only');
         assert.equal(root.permissionPresets.current(agent.session), 'read-only');
         assert.equal(root.approval.effectivePolicy(agent.session), 'ask');
-        assert.equal(guardReason('run_code'), undefined);
+        if (preset !== 'pp-chat') assert.equal(guardReason('run_code'), undefined);
+      }
+      if (preset === 'pp-chat') {
+        for (const name of ['read', 'glob', 'grep', 'web_search']) {
+          assert.ok(tools.has(name), `chat is missing ${name}`);
+          assert.equal(guardReason(name), undefined);
+        }
+        for (const name of ['write', 'edit', 'bash', 'pwsh', 'swarm_board', 'subagent_scout', 'subagent_coder', 'subagent_verifier']) {
+          assert.ok(!tools.has(name), `chat exposes ${name}`);
+          assert.match(guardReason(name), /readonly-guard/);
+        }
       }
       if (preset === 'pp-review') {
         for (const name of ['write', 'edit', 'bash', 'pwsh', 'subagent_explore', 'subagent_worker']) {
@@ -236,6 +277,14 @@ try {
         assert.equal(root.sandboxPolicy.resolve({ session: agent.session }).mode, 'read-only');
         root.permissionPresets.set(agent.session, 'workspace-write');
         assert.equal(guardReason('bash'), undefined);
+        await root.agentPresets.select(agent, 'pp-chat');
+        assert.equal(root.sandboxPolicy.resolve({ session: agent.session }).mode, 'read-only');
+        await root.agentPresets.select(agent, 'pp-build');
+        assert.equal(root.sandboxPolicy.resolve({ session: agent.session }).mode, 'workspace-write');
+        await root.agentPresets.select(agent, 'pp-chat');
+        root.permissionPresets.set(agent.session, 'readonly-batch');
+        await root.agentPresets.select(agent, 'pp-build');
+        assert.equal(root.permissionPresets.current(agent.session), 'readonly-batch');
       }
       if (preset === 'pp-brief') {
         const invoke = async line => {
@@ -270,7 +319,7 @@ try {
   const selfAuditShell = await verifySelfAudit(root, fromHost, cwd);
   console.log(`Native verifier tools and reports passed. Read-only shell execution: swarm ${swarmShell}, self-audit ${selfAuditShell}.`);
 
-  console.log(`DSH ${getDshRuntimeVersion()}: Web shell, all declared mounted presets, skills and permission switching with stable system prompt hashes, native edit observation, and compaction (${biliPath ? biliMode : 'absent'}) passed`);
+  console.log(`DSH ${getDshRuntimeVersion()}: Web shell, preset inventory, mounted presets, skills and permission switching with stable system prompt hashes, native edit observation, and compaction (${biliPath ? biliMode : 'absent'}) passed`);
 } finally {
   try {
     await root?.fiber.dispose();

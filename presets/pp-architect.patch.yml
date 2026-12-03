@@ -6,7 +6,7 @@
         id: pp-architect
         name: 只读架构师
         description: 架构勘察和 RFC
-        order: 25
+        order: 110
         plugins:
           - id: agent-instructions
             name: '@deepseek-ai/dsh-agent-instructions'

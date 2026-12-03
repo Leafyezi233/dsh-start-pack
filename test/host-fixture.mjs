@@ -19,6 +19,10 @@ const fixtures = {
       return run
     }
     export default {
+      union: values => schema(value => {
+        if (!values.includes(value)) throw new TypeError("Expected an allowed value")
+        return value
+      }),
       boolean: () => schema(Boolean),
       string: () => schema(String),
       number: () => schema(Number),
