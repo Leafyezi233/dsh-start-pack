@@ -30,6 +30,8 @@ const mainId = randomUUID();
 const otherId = randomUUID();
 const drawerMode = process.env.POWERPACK_TEST_DRAWER;
 const reply = "Browser fixture verified the independent reply.";
+const answer = reply + '\n\n**Confirmed** with `read`.\n- Reviewed evidence\n\n```txt\nfixture\n```\n\n<example-widget>';
+let legacy;
 try {
   const { initializeProfileFromDefault, runProfile } =
     await import(pathToFileURL(fromDsh.resolve("@deepseek-ai/dsh/profile-boot")).href);
@@ -50,10 +52,10 @@ try {
     // Force the plugin page's React slot, leaving its production renderer unchanged.
     const client = join(packPath, bundle.exports["./client"]);
     const source = await readFile(client, "utf8");
-    const nativeSlots = "if (typeof ctx.slots?.inject === 'function')";
+    const nativeSlots = "conversation.session.header.actions";
     const fallback = "ctx.effect(() => mountGlobalSideChatFallback(drawerProps), 'powerpack: global SideChat fallback');";
     assert.ok(source.includes(nativeSlots) && source.includes(fallback));
-    const isolated = source.replace(nativeSlots, "if (false)");
+    const isolated = source.replace("conversation.session.header.actions", "powerpack.fixture.unmounted");
     await writeFile(client, drawerMode === "page" ? isolated.replace(fallback, "") : isolated);
   }
   const destination = join(profileDir, "node_modules", packName);
@@ -71,7 +73,8 @@ try {
     args: ["--host", "127.0.0.1", "--port", "0", "--no-open"],
   }));
 
-  if (typeof root.connection.createPeer === "function") {
+  legacy = typeof root.connection.createPeer !== "function";
+  {
     const { LlmAdapter } = await import(pathToFileURL(fromDsh.resolve("@deepseek-ai/dsh-llm")).href);
     const provider = "powerpack-browser-fixture";
     class Fixture extends LlmAdapter {
@@ -80,8 +83,8 @@ try {
           .flatMap(({ content }) => content).filter(({ type }) => type === "text").map(({ text }) => text).join("\n");
         await answerGate?.promise;
         yield { type: "block-start", index: 0, blockType: "text" };
-        yield { type: "text-delta", index: 0, text: reply };
-        yield { type: "block-end", index: 0, block: { type: "text", text: reply } };
+        yield { type: "text-delta", index: 0, text: answer };
+        yield { type: "block-end", index: 0, block: { type: "text", text: answer } };
         yield { type: "finish", reason: { kind: "stop" } };
       }
     }
@@ -154,7 +157,83 @@ try {
     }
     await button.click();
   }
+  const account = page.getByRole("button", { name: /^(Account menu|账号菜单)$/ });
+  const settingsName = /^(Settings|设置)$/;
+  const settings = page.getByRole("dialog", { name: settingsName });
+  async function openSettings() {
+    if (await account.isVisible()) {
+      await clickThroughOnboarding(account);
+      await page.getByRole("menu").getByText(settingsName).click();
+    } else {
+      await clickThroughOnboarding(page.getByRole("button", { name: settingsName }));
+    }
+    await settings.waitFor();
+  }
+  const drawer = page.getByRole("dialog", { name: /^(SideChat|伴生聊天)$/i });
+  const launcherName = /^(SideChat|伴生聊天)$/i;
+  const ringName = /Retained audit events|保留的审计事件数/;
+  const saveFeedback = /✓ Saved|✓ 已保存/;
+  async function saveRing(surface, value) {
+    const field = surface.getByRole("spinbutton", { name: ringName });
+    await field.fill(value);
+    await field.press("Enter");
+    await surface.getByRole("status").filter({ hasText: saveFeedback }).waitFor();
+  }
+  await openSettings();
+  await settings.getByRole("button", { name: "DSH Powerpack", exact: true }).click();
+  assert.equal(await settings.getByRole("spinbutton", { name: ringName }).inputValue(), "200");
+  await saveRing(settings, "27");
+  if (legacy) {
+    assert.equal(await page.getByRole("button", { name: launcherName }).count(), 0);
+    const compat = settings.getByRole("checkbox", { name: /Allow.*legacy|允许旧版/ });
+    assert.equal(await compat.isChecked(), false);
+    await compat.click();
+  }
+  if (drawerMode !== "page") {
+    await settings.getByRole("button", { name: launcherName }).click();
+    await settings.waitFor({ state: "hidden" });
+    await drawer.waitFor();
+    if (legacy) await drawer.getByText(/Local compat|本机兼容/).waitFor();
+    await drawer.getByRole("button", { name: /^(Close|关闭)$/ }).click();
+    await drawer.waitFor({ state: "hidden" });
+  } else {
+    await settings.getByRole("button", { name: /^(Close|关闭)$/ }).click();
+    await settings.waitFor({ state: "hidden" });
+  }
+
   await clickThroughOnboarding(plugins);
+  const bundleCard = page.locator('[data-plugin-package="@local/dsh-powerpack"]');
+  const bundlePanel = page.locator('[data-plugin-detail="@local/dsh-powerpack"]');
+  await bundleCard.click();
+  await bundlePanel.getByRole("spinbutton", { name: ringName }).waitFor();
+  const bundleRing = bundlePanel.getByRole("spinbutton", { name: ringName });
+  assert.equal(await bundleRing.inputValue(), "27");
+  await openSettings();
+  await settings.getByRole("button", { name: "DSH Powerpack", exact: true }).click();
+  await saveRing(settings, "28");
+  await settings.getByRole("button", { name: /^(Close|关闭)$/ }).click();
+  await settings.waitFor({ state: "hidden" });
+  assert.equal(await bundleRing.inputValue(), "28");
+  await saveRing(bundlePanel, "30");
+  const row = bundlePanel.locator('[data-plugin-row]').filter({
+    has: page.getByRole("button", { name: /^(Configure|配置).*(powerpack)/i }),
+  });
+  try {
+    await row.getByRole("button", { name: /Configure|配置/ }).click();
+  } catch (error) {
+    const rows = await bundlePanel.locator('[data-plugin-row]').evaluateAll(nodes => nodes.map(node => ({
+      id: node.getAttribute('data-plugin-row'),
+      labels: [...node.querySelectorAll('button')].map(button => button.getAttribute('aria-label')),
+    })));
+    throw new Error(error.message + "\nBundle rows: " + JSON.stringify(rows));
+  }
+  const rowPanel = page.locator('[data-plugin-row-detail="@local/dsh-powerpack#powerpack"]');
+  await rowPanel.getByRole("spinbutton", { name: ringName }).waitFor();
+  assert.equal(await rowPanel.getByRole("spinbutton", { name: ringName }).inputValue(), "30");
+  await saveRing(rowPanel, "29");
+  await rowPanel.getByRole("button", { name: /^Back to |^返回 / }).click();
+  await bundlePanel.getByRole("button", { name: /Back to plugins|返回插件列表/i }).click();
+
 
   const card = page.locator('[data-plugin-item="powerpack"]');
   await card.getByText(/(Install or activate billion-context|请安装或启用 billion-context).*7/).waitFor();
@@ -192,13 +271,23 @@ try {
     const initialEvents = main.agent.session.ownEvents().length;
     const launcher = panel.getByRole("button", { name: /^(SideChat|伴生聊天)$/i });
     await launcher.click();
-    const drawer = page.getByRole("dialog", { name: /^(SideChat|伴生聊天)$/i });
     await drawer.waitFor();
     if (drawerMode === "page") assert.equal(await panel.getByRole("dialog", { name: /^(SideChat|伴生聊天)$/i }).count(), 1);
     else if (drawerMode === "dom") assert.equal(await page.locator('[data-powerpack-sidechat="fallback"]').getByRole("dialog").isVisible(), true);
+    assert.equal(await page.locator("style[data-pp-ui]").count(), 1);
+    await page.emulateMedia({ colorScheme: "light" });
+    const light = await drawer.evaluate(node => getComputedStyle(node).backgroundColor);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.waitForFunction(light => getComputedStyle(document.querySelector(".pp-drawer:not([hidden])")).backgroundColor !== light, light);
+    await page.emulateMedia({ colorScheme: "light" });
+    const waterline = drawer.getByRole("button", { name: /Context budget|上下文水位/ });
+    assert.equal(await waterline.getAttribute("aria-expanded"), "false");
+    await waterline.click();
+    assert.equal(await waterline.getAttribute("aria-expanded"), "true");
+    await waterline.click();
     const selector = drawer.getByRole("combobox", { name: /Main session|主会话/ });
     await selector.selectOption(mainId);
-    await drawer.getByRole("log").getByText(/Choose a shortcut|点上方芯片/).waitFor();
+    await drawer.getByRole("log").getByText(/Choose a shortcut|点下方卡片/).waitFor();
     const steer = drawer.getByRole("button", { name: /Draft steer prompt|提炼纠偏指令/ });
     answerGate = Promise.withResolvers();
     await steer.click();
@@ -207,6 +296,10 @@ try {
     assert.equal(await selector.isDisabled(), true);
     answerGate.resolve();
     await drawer.getByRole("log").getByText(reply).waitFor();
+    await drawer.locator(".pp-md strong").getByText("Confirmed").waitFor();
+    await drawer.locator(".pp-md pre > code").getByText("fixture").waitFor();
+    await drawer.locator(".pp-md").getByText("<example-widget>", { exact: true }).waitFor();
+    assert.equal(await drawer.locator("example-widget").count(), 0);
     assert.match(observedPrompt, /draft a concise 2-4 line steering instruction|提炼 2-4 行可直接粘贴/);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
     const copy = drawer.getByRole("button", { name: /Copy as instruction|复制为给主会话/ });
@@ -221,12 +314,25 @@ try {
     await drawer.getByRole("alert").getByText(/Clipboard unavailable|剪贴板不可用/).waitFor();
     await selector.selectOption(otherId);
     assert.equal(await drawer.getByRole("log").getByText(reply).count(), 0);
-    await drawer.getByRole("log").getByText(/Choose a shortcut|点上方芯片/).waitFor();
+    await drawer.getByRole("log").getByText(/Choose a shortcut|点下方卡片/).waitFor();
     const input = drawer.getByRole("textbox", { name: /Ask about the main session|询问主会话现状/ });
+    const beforeAsk = sideRequests.filter(method => method === "powerpack/sidechatAsk").length;
     await input.fill("Enter key verification");
+    const composed = await input.evaluate(node => node.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "Enter", isComposing: true, bubbles: true, cancelable: true,
+    })));
+    assert.equal(composed, true);
+    await input.press("End");
+    await input.press("Shift+Enter");
+    await input.pressSequentially("second line");
+    assert.equal(await input.inputValue(), "Enter key verification\nsecond line");
+    assert.equal(sideRequests.filter(method => method === "powerpack/sidechatAsk").length, beforeAsk);
+    const asking = page.waitForRequest(request => methodOf(request) === "powerpack/sidechatAsk");
     await input.press("Enter");
+    const envelope = (await asking).postDataJSON();
+    assert.ok(JSON.stringify(envelope).includes(JSON.stringify("Enter key verification\nsecond line")));
     await drawer.getByRole("log").getByText(reply).waitFor();
-    assert.match(observedPrompt, /Enter key verification/);
+    assert.match(observedPrompt, /Enter key verification(?:\n|\\n)second line/);
     const closing = page.waitForResponse(response => methodOf(response.request()) === "powerpack/sidechatClose");
     await drawer.getByRole("button", { name: /^(Close|关闭)$/ }).press("Escape");
     await drawer.waitFor({ state: "hidden" });
@@ -241,7 +347,7 @@ try {
   const toggle = panel.getByRole("checkbox").first();
   const ring = panel.getByRole("spinbutton", { name: /Retained audit events|保留的审计事件数/ });
   assert.equal(await toggle.isChecked(), true);
-  assert.equal(await ring.inputValue(), "200");
+  assert.equal(await ring.inputValue(), "29");
   await toggle.click();
   await panel.getByText(/Legacy explore pin disabled|旧版探索只读限制已关闭/).waitFor();
 
@@ -271,15 +377,10 @@ try {
   assert.equal(await ring.inputValue(), "25");
 
   // The native settings flow can verify the gate without starting a model session.
-  const account = page.getByRole("button", { name: /^(Account menu|账号菜单)$/ });
-  const settingsName = /^(Settings|设置)$/;
-  if (await account.isVisible()) {
-    await clickThroughOnboarding(account);
-    await page.getByRole("menu").getByText(settingsName).click();
-  } else {
-    await clickThroughOnboarding(page.getByRole("button", { name: settingsName }));
-  }
-  const settings = page.getByRole("dialog", { name: /^(Settings|设置)$/ });
+  await openSettings();
+  await settings.getByRole("button", { name: "DSH Powerpack", exact: true }).click();
+  assert.equal(await settings.getByRole("spinbutton", { name: ringName }).inputValue(), "25");
+  await settings.getByRole("button", { name: /^(General|通用)$/ }).click();
   const permission = settings.getByRole("button", { name: /^(Workspace Write|工作区内修改)$/ });
   await permission.click();
   const beforeConfirmation = await readFile(profilePatch, "utf-8");
@@ -294,7 +395,7 @@ try {
   await permission.waitFor();
   assert.equal(await readFile(profilePatch, "utf-8"), beforeConfirmation);
   assert.deepEqual(browserErrors, []);
-  console.log("Powerpack Web UI passed: live status, preset recommendations, persistent settings, SideChat availability, and native risk confirmation.");
+  console.log("Powerpack Web UI passed: shared settings across four surfaces, SideChat authorization and composer, audits, presets, and native risk confirmation.");
 } catch (error) {
   const details = error instanceof Error ? error.stack ?? error.message : String(error);
   throw new Error(token ? details.replaceAll(token, "[redacted]") : details);
