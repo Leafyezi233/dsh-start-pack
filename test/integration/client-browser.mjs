@@ -25,8 +25,11 @@ let main;
 let other;
 let answerGate;
 let observedPrompt;
+let observedModel;
 let unregister;
 const mainId = randomUUID();
+const fixtureProvider = "powerpack-browser-fixture";
+const sideModel = "alternate/fixture:v2";
 const otherId = randomUUID();
 const drawerMode = process.env.POWERPACK_TEST_DRAWER;
 const reply = "Browser fixture verified the independent reply.";
@@ -76,9 +79,16 @@ try {
   legacy = typeof root.connection.createPeer !== "function";
   {
     const { LlmAdapter } = await import(pathToFileURL(fromDsh.resolve("@deepseek-ai/dsh-llm")).href);
-    const provider = "powerpack-browser-fixture";
+    const provider = fixtureProvider;
     class Fixture extends LlmAdapter {
-      async *stream({ messages }) {
+      async listModels(provider) {
+        return [
+          { provider, id: "fixture", name: "Default fixture" },
+          { provider, id: sideModel, name: "Alternate fixture" },
+        ];
+      }
+      async *stream({ messages, model }) {
+        observedModel = model;
         observedPrompt = messages.filter(message => message.role === "user")
           .flatMap(({ content }) => content).filter(({ type }) => type === "text").map(({ text }) => text).join("\n");
         await answerGate?.promise;
@@ -183,6 +193,11 @@ try {
   await settings.getByRole("button", { name: "DSH Powerpack", exact: true }).click();
   assert.equal(await settings.getByRole("spinbutton", { name: ringName }).inputValue(), "200");
   await saveRing(settings, "27");
+  const imageProtection = settings.getByRole("checkbox", { name: /Image 413 protection|图片 413 自动保护/ });
+  assert.equal(await imageProtection.isChecked(), true);
+  assert.equal(await imageProtection.evaluate(node => getComputedStyle(node).appearance), "none");
+  assert.equal(await settings.getByRole("spinbutton", { name: /Recent images to keep|默认保留最近图片数/ }).inputValue(), "2");
+  assert.equal(await settings.getByRole("heading", { name: /Web search|联网搜索/ }).count(), 0);
   if (legacy) {
     assert.equal(await page.getByRole("button", { name: launcherName }).count(), 0);
     const compat = settings.getByRole("checkbox", { name: /Allow.*legacy|允许旧版/ });
@@ -285,7 +300,10 @@ try {
     await waterline.click();
     assert.equal(await waterline.getAttribute("aria-expanded"), "true");
     await waterline.click();
-    const selector = drawer.getByRole("combobox", { name: /Main session|主会话/ });
+    const selector = drawer.getByRole("combobox", { name: /^(Main session|主会话)$/ });
+    const sideModelSelector = drawer.getByRole("combobox", { name: /SideChat model|伴生聊天模型/ });
+    assert.equal(await selector.evaluate(node => node.closest(".pp-context-bar") !== null), true);
+    assert.equal(await sideModelSelector.evaluate(node => node.closest(".pp-composer-bar") !== null), true);
     await selector.selectOption(mainId);
     await drawer.getByRole("log").getByText(/Choose a shortcut|点下方卡片/).waitFor();
     const steer = drawer.getByRole("button", { name: /Draft steer prompt|提炼纠偏指令/ });
@@ -294,6 +312,7 @@ try {
     await drawer.getByRole("status").getByText(/Answering|回答中/).waitFor();
     assert.equal(await steer.isDisabled(), true);
     assert.equal(await selector.isDisabled(), true);
+    assert.equal(await sideModelSelector.isDisabled(), true);
     answerGate.resolve();
     await drawer.getByRole("log").getByText(reply).waitFor();
     await drawer.locator(".pp-md strong").getByText("Confirmed").waitFor();
@@ -312,10 +331,21 @@ try {
     });
     await copy.click();
     await drawer.getByRole("alert").getByText(/Clipboard unavailable|剪贴板不可用/).waitFor();
+    const input = drawer.getByRole("textbox", { name: /Ask about the main session|询问主会话现状/ });
+    await input.fill("Retain my draft");
+    const switched = page.waitForResponse(response => methodOf(response.request()) === "powerpack/sidechatClose");
+    const explicit = JSON.stringify([fixtureProvider, sideModel]);
+    await sideModelSelector.selectOption(explicit);
+    await switched;
+    assert.equal(await input.inputValue(), "Retain my draft");
+    assert.equal(await drawer.getByRole("log").getByText(reply).count(), 0);
+    assert.equal(await page.evaluate(() => localStorage.getItem("powerpack.sidechat.model")), explicit);
+    await input.press("Enter");
+    await drawer.getByRole("log").getByText(reply).waitFor();
+    assert.equal(observedModel, sideModel);
     await selector.selectOption(otherId);
     assert.equal(await drawer.getByRole("log").getByText(reply).count(), 0);
     await drawer.getByRole("log").getByText(/Choose a shortcut|点下方卡片/).waitFor();
-    const input = drawer.getByRole("textbox", { name: /Ask about the main session|询问主会话现状/ });
     const beforeAsk = sideRequests.filter(method => method === "powerpack/sidechatAsk").length;
     await input.fill("Enter key verification");
     const composed = await input.evaluate(node => node.dispatchEvent(new KeyboardEvent("keydown", {

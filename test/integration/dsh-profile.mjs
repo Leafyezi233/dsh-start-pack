@@ -10,6 +10,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { listPresetTools } from '../../lib/preset-kit.js';
 import { verifyDelegation, verifySelfAudit, verifySwarm } from './delegation.mjs';
 import { verifySideChatRpc } from './sidechat-rpc.mjs';
+import { verifyImagePayloadRecovery } from './image-payload.mjs';
 
 const [installPrefix, packPath = fileURLToPath(new URL('../../', import.meta.url)), biliPath, biliMode = 'off']
   = process.argv.slice(2);
@@ -260,6 +261,8 @@ try {
   assert.ok(status.audit.recent.every((event) => Object.keys(event).every(
     (key) => ['type', 'timestamp', 'tool'].includes(key),
   )), 'audit exposes more than the event category, timestamp and tool');
+  await verifyImagePayloadRecovery(root, fromHost, cwd);
+  console.log('Native model-switch image trim and 413 retries passed.');
   const { shell: workerShell } = await verifyDelegation(root, fromHost, cwd);
   console.log(`Explore and worker sandbox separation passed. Worker shell check ${workerShell}.`);
 
