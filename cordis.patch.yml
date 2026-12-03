@@ -11,12 +11,14 @@
           warnRatio: 0.75
           triggerRatio: 0.82
           autoCheckpointOnCompact: true
+          keepRecentImagesOnSwitch: 2
         features:
           memory: true
           projectInstructions: true
           crossSession: true
           sideChat: true
           allowLegacyLocalSideChat: false
+          imagePayloadRecovery: true
           webTools: true
           planning: true
           todo: true
