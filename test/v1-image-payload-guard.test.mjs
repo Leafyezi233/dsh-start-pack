@@ -114,3 +114,25 @@ test('summary recovery only trims its source range and a missing projection fail
   assert.equal(await f.failure({ status: 413 }, () => 'original'), 'original');
   assert.equal(summary({ session: f.session, sourceEventSeqs: [1], error }, () => 'original'), 'original');
 });
+
+test('reloaded session seeds previous route from persisted modelSelection lastUsed', async () => {
+  const same = fixture([5]);
+  same.agent.ctx = {
+    get: name => name === 'sessionProjections'
+      ? { stateOf: () => ({ lastUsed: { provider: 'default', model: 'before' } }) }
+      : undefined,
+  };
+  await same.step({ provider: 'default', model: 'before' });
+  assert.deepEqual(same.writes, []);
+
+  const switched = fixture([5]);
+  switched.agent.ctx = {
+    get: name => name === 'sessionProjections'
+      ? { stateOf: () => ({ lastUsed: { provider: 'deepseek', model: 'deepseek-chat' } }) }
+      : undefined,
+  };
+  await switched.step({ provider: 'gateway', model: 'claude' });
+  assert.deepEqual(switched.writes, [['image/offload', { targets: [{ seq: 1, imageIndexes: [0, 1, 2] }] }]]);
+  assert.equal(collectRetainedImages(switched.session).length, 2);
+});
+
