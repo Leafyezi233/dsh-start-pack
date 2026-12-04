@@ -166,3 +166,9 @@ node test/integration/dsh-version-upgrade.mjs /path/to/dsh-rc2 /path/to/dsh-022-
 node test/integration/dsh-version-upgrade.mjs /path/to/dsh-022-rc5 /path/to/dsh-022-rc5 /path/to/bundle
 node test/integration/billion-engine.mjs /path/to/dsh-022-rc5 /path/to/billion-context/package /path/to/bundle
 ```
+
+## Acknowledgments / 致谢
+
+Thanks to [OpenAI Codex](https://openai.com/codex/) and [Anthropic Claude](https://www.anthropic.com/claude) for assisting with the development of DSH Powerpack.
+
+感谢 OpenAI Codex 和 Anthropic Claude 对 DSH Powerpack 开发提供的协助。
