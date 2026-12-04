@@ -110,7 +110,7 @@ export const definitions=[
   {id:'swarm-scout',name:'只读侦察蜂群',description:'并行只读侦察和任务板',readonly:true,roles:['scout'],web:true,ops:true,board:true},
   {id:'swarm-lite',name:'双轨轻蜂群',description:'侦察与互斥写范围编码',roles:['scout','coder'],planning:true,goal:true,todo:true,web:true,ask:true,recall:true,ops:true,board:true},
   {id:'swarm-full',name:'工程蜂群',description:'侦察、编码及独立验证',roles:['scout','coder','verifier','fork'],planning:true,goal:true,todo:true,web:true,ask:true,recall:true,ops:true,board:true,audit:true},
-  {id:'dot',name:'✦ Dot 首席助手',description:'持续对话、规划和工程编排',roles:['scout','coder','verifier'],planning:true,todo:true,web:true,ask:true,recall:true,ops:true,board:true,audit:true,dotMemory:true},
+  {id:'dot',name:'助手',description:'持续对话、规划和工程编排',roles:['scout','coder','verifier'],planning:true,todo:true,web:true,ask:true,recall:true,ops:true,board:true,audit:true,dotMemory:true},
   {id:'swarm-auto',name:'无人值守工程蜂群',description:'无人值守的 Goal 与验证闭环',roles:['scout','coder','verifier','fork'],goal:true,todo:true,web:true,batch:true,recall:true,ops:true,board:true,audit:true},
 ];
 const orders={chat:10,build:20,review:30,'swarm-full':40,dot:50,architect:110,'self-audit':120,'swarm-scout':130,'swarm-lite':140,'swarm-auto':150,brief:160,batch:170,delegate:180};

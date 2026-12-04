@@ -177,7 +177,7 @@ if (playwrightPrefix) {
    return route.continue();
   });
   await page.goto(url.href);
-  const dotButton = page.getByRole('button', { name: /Dot Chief Assistant/ });
+  const dotButton = page.getByRole('button', { name: /^Assistant$/ });
   const project = page.getByRole('treeitem', { name: /^project$/ }).first();
   const sideTarget = page.locator(`[data-row-key="session:${targetId}"]`);
   const onboarding = page.getByRole('dialog').getByRole('button', { name: /^(Continue|Configure later|Close)$/ }).first();

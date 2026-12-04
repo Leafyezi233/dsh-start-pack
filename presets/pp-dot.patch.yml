@@ -4,7 +4,7 @@
       inject: [ppCompactionGate]
       config:
         id: pp-dot
-        name: ✦ Dot 首席助手
+        name: 助手
         description: 持续对话、规划和工程编排
         order: 50
         plugins:

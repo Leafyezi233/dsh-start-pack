@@ -117,7 +117,7 @@ test('Dot RPC requires an owner or enabled legacy loopback and only its bound ag
 		},
 		async rename({ sessionId, title }) {
 			assert.ok(sessions.has(sessionId));
-			assert.match(title, /Dot/);
+			assert.equal(title, '助手');
 		},
 	};
 	const webServer = { host: '127.0.0.1' };

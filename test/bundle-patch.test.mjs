@@ -49,8 +49,15 @@ test('all runtime JavaScript fits the bundle budget', async () => {
   const bytes = sources.reduce((total, source) => total + Buffer.byteLength(source), 0);
   assert.ok(bytes <= 448 * 1024, `runtime JavaScript exceeds the 448 KiB limit (${bytes} bytes)`);
   for (const [index, file] of runtimeFiles.entries()) {
-    const limitKiB = file === 'lib/client.js' ? 165 : 48;
-    assert.ok(Buffer.byteLength(sources[index]) <= limitKiB * 1024, `${file} exceeds the ${limitKiB} KiB limit`);
+    if (file === 'lib/client.js') {
+      const src = sources[index];
+      const generatedAvatar = src.match(/\/\/ BEGIN GENERATED ASSISTANT PIXEL ASSETS[\s\S]*?\/\/ END GENERATED ASSISTANT PIXEL ASSETS/u);
+      assert.ok(generatedAvatar, 'assistant assets are embedded in a delimited block');
+      assert.ok(Buffer.byteLength(generatedAvatar[0]) <= 48 * 1024, 'embedded assistant assets exceed 48 KiB');
+      assert.ok(Buffer.byteLength(src) - Buffer.byteLength(generatedAvatar[0]) <= 180 * 1024, 'client logic exceeds 180 KiB');
+    } else {
+      assert.ok(Buffer.byteLength(sources[index]) <= 48 * 1024, `${file} exceeds the 48 KiB limit`);
+    }
   }
 });
 

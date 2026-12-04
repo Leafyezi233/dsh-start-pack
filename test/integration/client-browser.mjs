@@ -247,7 +247,7 @@ try {
 
   // A real host blank session exposes Chat and the curated Work choices.
   const dock = page.locator(".pp-mode-dock");
-  await dock.waitFor();
+  await dock.waitFor({ state: 'attached' });
   const chat = dock.getByRole("button", { name: /Chat/ });
   const modeError = dock.getByRole("alert").filter({ hasText: /Could not switch mode/ });
   await modeError.waitFor();
@@ -265,13 +265,14 @@ try {
   await page.waitForFunction(() => document.querySelector('.pp-mode-dock button[aria-pressed="true"]')?.textContent.includes('Chat'));
   const modelTrigger = composer.locator('button[aria-haspopup="menu"][class$="_trigger"]:visible');
   await modelTrigger.waitFor();
-  assert.equal(await modelTrigger.evaluate(button => getComputedStyle(button).borderTopLeftRadius), "999px");
+  assert.equal(await modelTrigger.evaluate(button => getComputedStyle(button).borderTopWidth), "0px");
   await modelTrigger.click();
   const modelMenu = page.locator('[id$="-menu"][class$="_menu"]:visible');
   await modelMenu.waitFor();
   assert.equal(await modelMenu.evaluate(menu => getComputedStyle(menu).borderTopLeftRadius), "12px");
   await page.keyboard.press("Escape");
   await modelMenu.waitFor({ state: "hidden" });
+  await dock.getByRole("button", { name: "Work", exact: true }).click();
   const workMenu = dock.getByRole("button", { name: /Choose work preset|选择工作预设/ });
   await workMenu.click();
   const popover = dock.locator(".pp-mode-popover");
@@ -309,7 +310,7 @@ try {
 
   const suggestion = "Map the project directories and entry points";
   assert.equal(await page.locator(".pp-session-hud").count(), 0);
-  await dock.getByRole("button", { name: suggestion }).click();
+  await dock.getByRole("button", { name: "Map the project", exact: true }).click();
   assert.equal(await composerInput.evaluate(element => element.value ?? element.innerText), suggestion);
   assert.equal(await composerInput.evaluate(element => element === document.activeElement &&
     (element.selectionEnd === undefined ? element.contains(getSelection().focusNode) : element.selectionEnd === element.value.length)), true);
@@ -318,7 +319,7 @@ try {
   await page.locator("p").getByText(reply, { exact: true }).waitFor();
   assert.ok(observedPrompt.includes(suggestion));
   await page.locator(".pp-hud-readonly").getByText("Read-only").waitFor();
-  const dotButton = page.getByRole("button", { name: /Dot Chief Assistant/ });
+  const dotButton = page.getByRole("button", { name: /^Assistant$/ });
   const dotOpen = () => page.waitForResponse(response => isDotOpen(response.request()));
   await dotButton.click();
   await page.getByRole("alert").filter({ hasText: /Dot needs an authenticated owner/ }).waitFor();
@@ -364,7 +365,7 @@ try {
   await page.getByRole("textbox").last().click();
   await memoryPopover.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: /^New session$/i }).first().click();
-  await dock.waitFor();
+  await dock.waitFor({ state: 'attached' });
   await memory.waitFor({ state: "hidden" });
   opened = dotOpen();
   await dock.getByRole("button", { name: /Continue planning with Dot/ }).click();
