@@ -59,6 +59,7 @@ class Fixture extends LlmAdapter {
    yield {type:'block-start',index:1,blockType:'reasoning'};
    yield {type:'reasoning-delta',index:1,text:'fixture trace not intended for Assistant display'};
    yield {type:'block-end',index:1,block:{type:'reasoning',text:'fixture trace not intended for Assistant display'}};
+   if(gates.has('DOT-FIRST-TEXT')) await Promise.race([gates.get('DOT-FIRST-TEXT').promise,sleep(9000,undefined,{signal})]);
   }
   yield {type:'block-start',index:0,blockType:'text'};
   yield {type:'text-delta',index:0,text:answer};
@@ -111,6 +112,7 @@ if (playwrightPrefix) {
  const url = new URL(root.connection.authenticatedUrl?.(baseUrl) ?? urls.find(item => item.open)?.url ?? baseUrl);
  const browser = await chromium.launch({ executablePath: chromiumPath });
  const holdModel = gate('HOLD-DOT');
+ const showFirstText = gate('DOT-FIRST-TEXT');
  const holdSide = gate('SIDE-B');
  const allowAskAck = Promise.withResolvers();
  const allowFirstSend = Promise.withResolvers();
@@ -274,6 +276,19 @@ if (playwrightPrefix) {
   await chat.waitFor();
   seed(dotId, 'HOLD-DOT');
   await until(() => texts.includes('HOLD-DOT'), 'fixture entered Dot turn');
+  const waiting = chat.locator('.pp-dot-ellipsis');
+  await waiting.waitFor();
+  assert.equal(await waiting.count(), 1, 'one transient Assistant bubble while reasoning');
+  assert.equal(await waiting.textContent(), '…');
+  assert.equal(await page.locator('[data-composer-card] button[class*="_primary"]:has(svg rect)').filter({visible:true}).count(), 0);
+  assert.equal(await chat.locator('[data-chat-running]').filter({visible:true}).count(), 0);
+  assert.equal(await page.locator('.pp-dot-turn').getByText(/^(Working…|Stop)$/).filter({visible:true}).count(), 0);
+  if (process.env.PP_ELLIPSIS_SCREENSHOT) await page.screenshot({ path: process.env.PP_ELLIPSIS_SCREENSHOT });
+  showFirstText();
+  await chat.getByText('Fixture reply for HOLD-DOT', {exact:true}).waitFor();
+  await waiting.waitFor({state:'detached'});
+  assert.equal(root.agents.get(dotId).status, 'running', 'ellipsis disappears on first output, not after the run ends');
+
   const a = root.agents.get(dotId);
   await composer.click();
   await page.keyboard.insertText('BROWSER-DOT-A');
@@ -390,7 +405,7 @@ if (playwrightPrefix) {
    (await call('status', { sessionId: targetId })).sessions.some(row => row.id === targetId));
   process.exitCode = 1;
  } finally {
-  allowAskAck.resolve(); allowFirstSend.resolve(); holdSide(); holdModel(); await browser.close();
+  allowAskAck.resolve(); allowFirstSend.resolve(); holdSide(); showFirstText(); holdModel(); await browser.close();
  }
 }
 
