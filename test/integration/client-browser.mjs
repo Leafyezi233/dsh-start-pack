@@ -368,7 +368,7 @@ try {
   await dock.waitFor({ state: 'attached' });
   await memory.waitFor({ state: "hidden" });
   opened = dotOpen();
-  await dock.getByRole("button", { name: /Continue planning with Dot/ }).click();
+  await dotButton.click();
   assert.equal((await (await opened).json()).result.value.dotSessionId, firstDot);
   await memory.waitFor();
   assert.equal(await page.locator(`[data-row-key="session:${firstDot}"]:visible`).count(), 0);
