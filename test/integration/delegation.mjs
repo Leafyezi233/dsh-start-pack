@@ -23,12 +23,22 @@ function* textReply(text) {
 
 async function nativeTransport(root, fromHost) {
   const legacy = typeof root.tools.presentAs === 'function';
-  const native = legacy ? undefined : await fromHost('@deepseek-ai/dsh-tool-registry-native');
+  const scoped = typeof root.tools.setExecutor === 'function';
+  const native = legacy ? undefined : await fromHost(scoped ? '@deepseek-ai/dsh-tool-executor-native' : '@deepseek-ai/dsh-tool-registry-native');
+  const mounted = new WeakSet();
+  const { assembleContextFor } = await fromHost('@deepseek-ai/dsh-agent');
+  const ptc = async (tools, agent) => scoped
+    ? (await agent.ctx.systemPrompt.assemble(assembleContextFor(agent, AbortSignal.timeout(5000)))).tools.some(({ name }) => name === 'run_code')
+    : legacy ? tools.modeFor(agent) === 'ptc' : tools.getAll(agent).some(({ name }) => name === 'run_code');
   return {
-    legacy,
+    legacy, ptc,
     use: (tools, agent) => {
       if (legacy) {
         if (tools.modeFor(agent) !== 'native') tools.presentAs('native');
+      } else if (scoped) {
+        if (mounted.has(agent)) return;
+        mounted.add(agent);
+        agent.ctx.effect(() => agent.ctx.get('tools').setExecutor(new native.NativeToolExecutor(agent.ctx)), 'fixture native executor');
       } else if (tools.getAll(agent).some(({ name }) => name === 'run_code')) {
         tools.setRoot(new native.NativeToolRegistry());
       }
@@ -98,7 +108,7 @@ export async function verifyDelegation(root, fromHost, cwd) {
       id: agent.session.id,
       mode: root.sandboxPolicy.resolve({ session: agent.session }).mode,
       approval: root.approval.effectivePolicy(agent.session),
-      tools: new Set((usePresentation ? agent.ctx.tools.schemas(agent) : agent.ctx.tools.getAll(agent)).map(({ name }) => name)),
+      tools: new Set((agent.ctx.tools.schemas?.(agent) ?? agent.ctx.tools.getAll(agent)).map(({ name }) => name)),
     });
   }, { global: true });
   const unlistenSettled = root.on('subagent/end', info => {
@@ -190,7 +200,7 @@ const verifierSource = "require('node:test')('read-only verification fixture', (
 
 export async function verifySwarm(root, fromHost, cwd) {
   const { LlmAdapter } = await fromHost('@deepseek-ai/dsh-llm');
-  const { legacy, use: useNative } = await nativeTransport(root, fromHost);
+  const { legacy, use: useNative, ptc } = await nativeTransport(root, fromHost);
   const runtime = root.get('ppRuntime');
   const parentId = randomUUID();
   const provider = `powerpack-swarm-${parentId}`;
@@ -199,7 +209,7 @@ export async function verifySwarm(root, fromHost, cwd) {
   const second = join(workspace, 'second.txt');
   const artifact = { first: 'first fixture output', second: 'second fixture output' };
   const artifactKey = 'scout-contract';
-  const children = new Map();
+  const children = new Map(), coderUsePtc = [];
   const childIds = new Map();
   const resultsByTask = new Map();
   const settled = new Map();
@@ -275,9 +285,7 @@ export async function verifySwarm(root, fromHost, cwd) {
     const taskId = runtime.swarm.member(childId)?.taskId;
     assert.ok(taskId && end.has(taskId), 'native child was created without its task lease');
     if (taskId === 'first' || taskId === 'second') {
-      assert.ok(legacy
-        ? agent.ctx.tools.modeFor(agent) === 'native'
-        : !agent.ctx.tools.getAll(agent).some(({ name }) => name === 'run_code'));
+      coderUsePtc.push(ptc(agent.ctx.tools, agent).catch(error => error));
     } else {
       useNative(agent.ctx.tools, agent);
     }
@@ -360,13 +368,13 @@ export async function verifySwarm(root, fromHost, cwd) {
       { id: 'second', role: 'coder', dependsOn: ['scout'], writeScopes: [second] },
       { id: 'verify', role: 'verifier', dependsOn: ['first', 'second'] },
     ] };
-    assert.ok(legacy ? tools.modeFor(agent) === 'ptc' : tools.getAll(agent).some(({ name }) => name === 'run_code'));
+    assert.ok(await ptc(tools, agent));
     // Set up the board through its native-host runtime since the cloud has no PTC subprocess sandbox.
     const endPlanningProgram = runtime.beginProgram(agent);
     await runtime.board(agent, planning);
     await assert.rejects(runtime.board(agent, { action: 'assign', taskId: 'first' }), /current run_code/);
     endPlanningProgram();
-    assert.ok(legacy ? tools.modeFor(agent) === 'native' : !tools.getAll(agent).some(({ name }) => name === 'run_code'));
+    assert.ok(!await ptc(tools, agent));
 
     await assign('scout');
     await spawn('scout', 'scout');
@@ -381,6 +389,7 @@ export async function verifySwarm(root, fromHost, cwd) {
 
     await Promise.all([spawn('first', 'coder'), spawn('second', 'coder')]);
     await Promise.all([waitFor('first'), waitFor('second')]);
+    assert.deepEqual(await Promise.all(coderUsePtc), [false, false], 'both coder sessions use native transport');
     const attempt = resultsByTask.get('first').find(({ name, args }) => name === 'write' && args.file_path === second);
     assert.equal(attempt?.result.isError, true, 'the first coder wrote outside its lease');
     assert.match(transcript(attempt.result.content), /write outside lease.*first.*allowed: first\.txt/);
@@ -457,7 +466,7 @@ export async function verifySwarm(root, fromHost, cwd) {
 
 export async function verifySelfAudit(root, fromHost, cwd) {
   const { LlmAdapter } = await fromHost('@deepseek-ai/dsh-llm');
-  const { legacy, use: useNative } = await nativeTransport(root, fromHost);
+  const { legacy, use: useNative, ptc } = await nativeTransport(root, fromHost);
   const runtime = root.get('ppRuntime');
   const sessionId = randomUUID();
   const provider = `powerpack-verifier-${sessionId}`;
@@ -507,7 +516,7 @@ export async function verifySelfAudit(root, fromHost, cwd) {
       setup: context => root.agentPresets.mount(context, 'pp-self-audit').then(() => undefined),
     });
     const { agent } = handle;
-    useNative(agent.ctx.tools, agent);
+    if (await ptc(agent.ctx.tools, agent)) useNative(agent.ctx.tools, agent);
     root.permissionPresets.set(agent.session, 'workspace-write');
     runtime.beforeTool({ agent, name: 'edit', arguments: { file_path: 'verifier.test.cjs' } });
     const signal = AbortSignal.timeout(8000);

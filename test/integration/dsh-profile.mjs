@@ -201,7 +201,8 @@ try {
       const runtime = agent.ctx.tools;
       const tools = new Set(listPresetTools(runtime, agent).map(({ name }) => name));
       const ptc = runtime.modeFor ? runtime.modeFor(agent) === 'ptc'
-        : runtime.getAll(agent).some(({ name }) => name === 'run_code');
+        : (await agent.ctx.systemPrompt.assemble(assembleContextFor(agent, AbortSignal.timeout(5000))))
+          .tools.some(({ name }) => name === 'run_code');
       assert.equal(ptc, !['pp-brief', 'pp-self-audit', 'pp-chat'].includes(preset));
       const guardReason = (name) => {
         const execution = { agent, name, arguments: {} };

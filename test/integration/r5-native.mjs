@@ -265,6 +265,7 @@ if (playwrightPrefix) {
   await composer.press('Enter');
   await until(() => a.inbox.nextStep.some(m => m.content[0]?.text === 'BROWSER-DOT-B'), 'B reached native inbox before A');
   assert(!a.inbox.nextStep.some(m => m.source.rpcId === sentA.requestId));
+  if (version.startsWith('0.2.2')) await chat.locator('[data-pp-dot-placeholder]').getByText('BROWSER-DOT-A', { exact: true }).waitFor();
   const bubblesInOrder = async () => {
    const a = chat.getByText('BROWSER-DOT-A', { exact: true });
    const b = chat.getByText('BROWSER-DOT-B', { exact: true });
@@ -290,6 +291,7 @@ if (playwrightPrefix) {
    action: 'deliveryStatus', sessionId: dotId, requestId: sentA.requestId,
   })).status, 'recorded');
   await until(bubblesInOrder, 'native transcript retains A then B');
+  assert.equal(await chat.locator('[data-pp-dot-placeholder]').count(), 0, 'native history replaces every local seat');
   // Exercise both known host layouts with the actual injected stylesheet,
   // even if this profile has no extra tabs or its scripted provider reports no usage.
   const chromeRules = await page.evaluate(() => {
