@@ -25,7 +25,7 @@ A zero-build, zero-third-party-runtime-dependency capability pack for DeepSeek H
 
 ## Install / develop
 
-Use Node.js 24 and `pnpm`. This prerelease targets DSH **0.2.0-rc.2** (SideChat off by default; a loopback-only local opt-in is available) and **0.2.1-rc.5** (native owner authentication supports SideChat). This development branch additionally admits **0.2.2-rc.5 for a fresh DSH_HOME only**. It does not migrate an existing profile. Other DSH builds are not covered. From the repository root, link the bundle into a Web profile and start DSH.
+Use Node.js 24 and `pnpm`. This prerelease targets DSH **0.2.0-rc.2** (SideChat off by default; a loopback-only local opt-in is available) and **0.2.1-rc.5** (native owner authentication supports SideChat). This release additionally admits **0.2.2-rc.5 for a fresh DSH_HOME only**. It does not migrate an existing profile. Other DSH builds are not covered. From the repository root, link the bundle into a Web profile and start DSH.
 
 ```sh
 dsh plugin --profile web add "link:$PWD"
@@ -113,7 +113,7 @@ The Settings section, bundle page, row configuration, and official DSH Powerpack
 
 ## 中文说明
 
-本预发布版支持 DSH 0.2.0-rc.2 和 0.2.1-rc.5、Node.js 24。此开发分支额外允许用全新的 DSH_HOME 试用 0.2.2-rc.5，不支持直接迁移旧配置。插件提供 13 档预设、200K 上下文水位、分级护栏、蜂群任务板和只读 SideChat。大多数预设默认使用 PTC。Chat、严格自审核编码、签发写租约的主控及编码子代理使用原生工具呈现。运行时依赖宿主文件系统和沙箱，无第三方依赖。
+本预发布版支持 DSH 0.2.0-rc.2 和 0.2.1-rc.5、Node.js 24。此版本额外允许用全新的 DSH_HOME 试用 0.2.2-rc.5，不支持直接迁移旧配置。插件提供 13 档预设、200K 上下文水位、分级护栏、蜂群任务板和只读 SideChat。大多数预设默认使用 PTC。Chat、严格自审核编码、签发写租约的主控及编码子代理使用原生工具呈现。运行时依赖宿主文件系统和沙箱，无第三方依赖。
 
 - 安装前确认 `dsh` 与 `pnpm` 在 PATH 中。进入仓库根目录后执行上方两条命令，在 Web 的插件页确认 Powerpack 已加载，再在新会话选择预设。左下角「设置」里的 DSH Powerpack 与插件页共用同一份配置。
 - 新会话默认进入只读 Chat。首条消息前可切到工作模式，展开三档常用和八档专项预设。点击推荐问题会填入主输入框，编辑后可手动发送。设置页可调整默认模式和顶栏水位显示方式。

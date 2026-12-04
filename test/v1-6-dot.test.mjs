@@ -13,7 +13,7 @@ if(fromRepo){
   host=await import('data:text/javascript;base64,'+Buffer.from('const sessionEvents=s=>s.events;\n'+source).toString('base64'));
   client=await readFile(new URL('../payload/dot-native.js',import.meta.url),'utf8');
 }
-const { dotSubmissionMode,dotQueueText,withdrawDotQueue,createDotRecoveryStore,dotNativeContext,dotCanRoute,dotNativePrimary,dotIsStop }=vm.runInNewContext(client+'\n({dotSubmissionMode,dotQueueText,withdrawDotQueue,createDotRecoveryStore,dotNativeContext,dotCanRoute,dotNativePrimary,dotIsStop})',{activeMainId:ctx=>ctx.active});
+const { dotSubmissionMode,dotQueueText,withdrawDotQueue,createDotRecoveryStore,dotNativeContext,dotCanRoute,dotNativeSendButton }=vm.runInNewContext(client+'\n({dotSubmissionMode,dotQueueText,withdrawDotQueue,createDotRecoveryStore,dotNativeContext,dotCanRoute,dotNativeSendButton})',{activeMainId:ctx=>ctx.active});
 const {dotTurnAction,dotPlainQueueText}=host;
 const message=(text,id='m1')=>({id,source:{kind:'user'},content:[{type:'text',text}]});
 function fixture(){
@@ -66,3 +66,15 @@ test('explicit queue race never restores a duplicate',async()=>{const f=browserF
 test('recovery remains scoped by Dot identity and clears on replacement',()=>{const s=createDotRecoveryStore();s.add('A','old','confirmed');s.add('B','new','uncertain');assert.equal(s.get('A')[0].text,'old');s.remove('A',s.get('A')[0]);assert.equal(s.get('A').length,0);assert.equal(s.get('B').length,1);s.clear();assert.equal(s.get('B').length,0);});
 test('native binding is checked against current Dot and main view',()=>{const binding={ctx:{},session:{sessionId:'A'}},editor={submit(){}},ctx={active:'A',get:key=>key==='sessions'?{binding:()=>binding}:key==='conversation'?{input:{for:()=>editor}}:undefined};const dot={getSnapshot:()=> 'A'};assert.equal(dotNativeContext(ctx,dot,'A').binding,binding);ctx.active='B';assert.equal(dotNativeContext(ctx,dot,'A'),null);});
 test('routing leaves menus, references and command drafts to native composer',()=>{const input={phase:'plain',draft:'hello',occurrences:[],attachmentIds:[]};const card={querySelector:()=>null};assert.equal(dotCanRoute(input,card),true);assert.equal(dotCanRoute({...input,draft:'/goal test'},card),false);assert.equal(dotCanRoute({...input,occurrences:[{}]},card),false);assert.equal(dotCanRoute(input,{querySelector:()=>({})}),false);});
+
+test('Dot intercepts only an enabled native arrow, not Stop or the busy spinner', () => {
+ const target = (present, disabled = false, name = 'InputBar_primary_abc') => ({
+  closest() { return { classList: [name], disabled, querySelector: selector => present.includes(selector) }; },
+ });
+ const path = 'svg[viewBox="0 0 16 16"] path', stopOrBusy = 'svg rect, svg circle';
+ assert.equal(dotNativeSendButton(target([path])), true);
+ assert.equal(dotNativeSendButton(target([path], true)), false);
+ assert.equal(dotNativeSendButton(target([path, stopOrBusy])), false);
+ assert.equal(dotNativeSendButton(target([stopOrBusy])), false);
+ assert.equal(dotNativeSendButton(target([path], false, 'menu-toggle')), false);
+});

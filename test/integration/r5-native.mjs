@@ -250,6 +250,21 @@ if (playwrightPrefix) {
   await drawer.getByRole('button', { name: 'Close', exact: true }).click();
   console.log(`PASS DSH Web ${version} SideChat: delayed receipt locks Stop, then Stop addresses the new request exactly once`);
 
+  const sendArrow = page.locator('[data-composer-card] button[class*="_primary"]').filter({
+   has: page.locator('svg[viewBox="0 0 16 16"] path[d^="M8.3125"]'),
+  });
+  const buttonAppearance = () => sendArrow.evaluate(button => {
+   const style = getComputedStyle(button);
+   return [button.className, button.querySelector('svg path').getAttribute('d'),
+    ...['width', 'height', 'border-radius', 'background-color', 'color'].map(key => style.getPropertyValue(key))];
+  });
+  await composer.click();
+  await page.keyboard.insertText('appearance fixture, not sent');
+  await until(() => sendArrow.isEnabled(), 'ordinary native send enabled');
+  const normalSend = await buttonAppearance();
+  await page.keyboard.press('ControlOrMeta+a');
+  await page.keyboard.press('Backspace');
+
   await dotButton.click();
   await chat.waitFor();
   await page.getByRole('button', { name: 'Assistant options', exact: true }).waitFor();
@@ -265,7 +280,9 @@ if (playwrightPrefix) {
   await composer.press('Enter');
   const sentA = await within(firstSend.promise, 'first fenced Dot send');
   await page.keyboard.insertText('BROWSER-DOT-B');
-  await composer.press('Enter');
+  await until(() => sendArrow.isEnabled(), 'native Assistant send enabled while working');
+  assert.deepEqual(await buttonAppearance(), normalSend, 'Assistant and ordinary chat use the same native arrow and styling');
+  await sendArrow.click();
   await until(() => a.inbox.nextStep.some(m => m.content[0]?.text === 'BROWSER-DOT-B'), 'B reached native inbox before A');
   assert(!a.inbox.nextStep.some(m => m.source.rpcId === sentA.requestId));
   if (version.startsWith('0.2.2')) await chat.locator('[data-pp-dot-placeholder]').getByText('BROWSER-DOT-A', { exact: true }).waitFor();
@@ -331,7 +348,7 @@ if (playwrightPrefix) {
   await until(bubblesInOrder, 'native transcript retains A then B after reloading');
   const hiddenThought = chat.locator('[data-step-process][data-chat-group-key], [data-chat-group-part="reasoning"], .lcKema_root');
   await hiddenThought.first().waitFor({ state: 'attached' });
-  assert.equal(await hiddenThought.filter({ visible: true }).count(), 0);
+  await until(async () => await hiddenThought.filter({ visible: true }).count() === 0, 'Assistant hides native process rows after reload');
   const style = await chat.evaluate(el => {
    const user = el.querySelector('[data-message-bubble], .Sixlwa_bubble');
    const assistant = [...el.querySelectorAll('.hWmORq_body')].find(n => n.getClientRects().length);

@@ -9,12 +9,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const self = fileURLToPath(import.meta.url);
 if (process.argv[2] !== '--phase') {
-  const [oldHost, newHost, bundle] = process.argv.slice(2).map(value => resolve(value));
+  const [oldHost, newHost, bundle, browserPrefix, chromiumPath] = process.argv.slice(2).map(value => resolve(value));
   assert(oldHost && newHost && bundle, 'Pass rc.2 install, rc.5 install, and absolute bundle directory');
   const home = await mkdtemp(join(tmpdir(), 'powerpack-dsh-version-'));
   try {
     for (const [phase, host] of [['seed', oldHost], ['upgrade', newHost]]) {
-      const result = spawnSync(process.execPath, [self, '--phase', phase, host, bundle, home], {
+      const result = spawnSync(process.execPath, [self, '--phase', phase, host, bundle, home, ...(browserPrefix ? [browserPrefix, chromiumPath] : [])], {
         stdio: 'inherit', timeout: 60000,
       });
       if (result.error) throw result.error;
@@ -22,7 +22,7 @@ if (process.argv[2] !== '--phase') {
     }
   } finally { await rm(home, { recursive: true, force: true }); }
 } else {
-  const [phase, prefix, bundle, home] = process.argv.slice(3);
+  const [phase, prefix, bundle, home, browserPrefix, chromiumPath] = process.argv.slice(3);
   const cwd = join(home, 'project');
   const profile = 'native-version-upgrade';
   Object.assign(process.env, { DSH_HOME: join(home, 'dsh'), DSH_TELEMETRY_DISABLED: '1' });
@@ -100,6 +100,29 @@ if (process.argv[2] !== '--phase') {
         const blocked = await rawDot(request);
         assert(!blocked.ok, 'the unsupported zero-turn fixture must not be silently replaced');
         assert.match(blocked.error.message, /turn\/start does not open the expected turn/);
+        if (request.action === 'open') assert.equal(blocked.error.code, 'powerpack/dot-archive-incompatible');
+      }
+      if (browserPrefix) {
+        const { chromium } = createRequire(join(browserPrefix, 'package.json'))('playwright-core');
+        const browser = await chromium.launch({ executablePath: chromiumPath });
+        try {
+          const page = await browser.newPage({ locale: 'en-US' });
+          const baseUrl = 'http://127.0.0.1:' + ctx.webServer.port;
+          const urls = [];
+          if (!ctx.connection.authenticatedUrl) ctx.emit(ctx.webServer, 'webserver/entry-url', baseUrl, urls);
+          await page.goto(ctx.connection.authenticatedUrl?.(baseUrl) ?? urls.find(item => item.open)?.url ?? baseUrl);
+          const assistant = page.getByRole('button', { name: 'Assistant', exact: true });
+          const onboarding = page.getByRole('dialog').getByRole('button', { name: /^(Continue|Configure later|Close)$/ }).first();
+          for (let n = 0; ; n++) {
+            try { await assistant.click({ timeout: 3000 }); break; }
+            catch (error) {
+              if (n >= 2 || !await onboarding.isVisible()) throw error;
+              await onboarding.click();
+            }
+          }
+          await page.getByRole('alert').filter({ hasText: 'This version cannot open the existing Assistant archive.' }).waitFor();
+          assert.equal(await page.getByText('Dot needs an authenticated owner.', { exact: false }).count(), 0);
+        } finally { await browser.close(); }
       }
       assert.equal(await readFile(bindingPath, 'utf8'), before);
       assert.equal((await dot({ action: 'memory' })).memory, memory);
