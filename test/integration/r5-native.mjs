@@ -199,15 +199,19 @@ if (playwrightPrefix) {
   const launcher = page.getByRole('button', { name: 'SideChat', exact: true });
   await launcher.waitFor({ state: 'visible' });
   assert.equal(await launcher.getAttribute('aria-disabled'), 'false');
-  assert(await launcher.evaluate(el => {
+  const isCircle = el => {
    const { width, height } = el.getBoundingClientRect();
-   return width >= 36 && Math.abs(width - height) < 1 && getComputedStyle(el).borderTopLeftRadius === '50%';
-  }), 'SideChat has a visible round trigger without hover');
+   const style = getComputedStyle(el);
+   return width >= 36 && Math.abs(width - height) < 1 && style.borderTopLeftRadius === '50%'
+    && (!CSS.supports('corner-shape', 'round') || ['round', 'superellipse(1)'].includes(style.getPropertyValue('corner-top-left-shape')));
+  };
+  assert(await launcher.evaluate(isCircle), 'SideChat has a visible circular trigger without hover');
   const wingMounted = await launcher.evaluate(el => el.classList.contains('pp-edge'));
   await launcher.click();
   const drawer = page.getByRole('dialog', { name: 'SideChat' });
   if (wingMounted) {
    const collapse = page.getByRole('button', { name: 'Collapse SideChat' });
+   assert(await collapse.evaluate(isCircle), 'SideChat close arrow also uses a true circle');
    await collapse.click();
    await drawer.waitFor({ state: 'hidden' });
    await launcher.click();
