@@ -169,6 +169,6 @@ node test/integration/billion-engine.mjs /path/to/dsh-022-rc5 /path/to/billion-c
 
 ## Acknowledgments / 致谢
 
-Thanks to [OpenAI Codex](https://openai.com/codex/) [Anthropic Claude](https://www.anthropic.com/claude), and Gemini via [Google Antigravity](https://antigravity.google/) for assisting with the development of DSH Powerpack.
+Thanks to [OpenAI Codex](https://openai.com/codex/), [Anthropic Claude](https://www.anthropic.com/claude), and Gemini via [Google Antigravity](https://antigravity.google/) for assisting with the development of DSH Powerpack.
 
 感谢 OpenAI Codex、Anthropic Claude，以及通过 Google Antigravity 使用的 Gemini 对 DSH Powerpack 开发提供的协助。
