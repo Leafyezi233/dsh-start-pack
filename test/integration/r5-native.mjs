@@ -55,6 +55,11 @@ class Fixture extends LlmAdapter {
   texts.push(last);
   const match=last.match(/(?:SIDE-A|SIDE-B|HOLD-DOT|SECOND-DOT|THIRD-DOT|RC5-A|RC5-B)/)?.[0]??'LOCAL';
   const answer=scenario==='START-WORKER'?'Worker received':scenario==='MODIFY-WORKER'?'Change received while worker runs':scenario==='WORKER-HOLD'?'Synthetic result from worker':'Fixture reply for '+match;
+  if(match==='HOLD-DOT') {
+   yield {type:'block-start',index:1,blockType:'reasoning'};
+   yield {type:'reasoning-delta',index:1,text:'fixture trace not intended for Assistant display'};
+   yield {type:'block-end',index:1,block:{type:'reasoning',text:'fixture trace not intended for Assistant display'}};
+  }
   yield {type:'block-start',index:0,blockType:'text'};
   yield {type:'text-delta',index:0,text:answer};
   if(gates.has(match)) await Promise.race([gates.get(match).promise,sleep(12000,undefined,{signal})]);
@@ -314,6 +319,19 @@ if (playwrightPrefix) {
   await page.reload();
   await chat.waitFor();
   await until(bubblesInOrder, 'native transcript retains A then B after reloading');
+  const hiddenThought = chat.locator('[data-step-process][data-chat-group-key], [data-chat-group-part="reasoning"], .lcKema_root');
+  await hiddenThought.first().waitFor({ state: 'attached' });
+  assert.equal(await hiddenThought.filter({ visible: true }).count(), 0);
+  const style = await chat.evaluate(el => {
+   const user = el.querySelector('.Sixlwa_bubble');
+   const assistant = [...el.querySelectorAll('.hWmORq_body')].find(n => n.getClientRects().length);
+   return [user, assistant].map(n => {
+    const c = getComputedStyle(n);
+    return [c.padding, c.borderRadius, c.backgroundColor];
+   });
+  });
+  assert.deepEqual(style[0].slice(0, 2), style[1].slice(0, 2), 'Replies use the same padding and corner radius as user bubbles');
+  assert.notEqual(style[0][2], style[1][2], 'Replies have a different bubble color');
   const assistantOptions = page.getByRole('button', { name: 'Assistant options', exact: true });
   const privateMemory = page.getByRole('button', { name: 'Long-term memory', exact: true });
   assert.equal(await privateMemory.count(), 0, 'Memory is not a standalone header button');
