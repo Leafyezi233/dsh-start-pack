@@ -323,7 +323,7 @@ if (playwrightPrefix) {
   await hiddenThought.first().waitFor({ state: 'attached' });
   assert.equal(await hiddenThought.filter({ visible: true }).count(), 0);
   const style = await chat.evaluate(el => {
-   const user = el.querySelector('.Sixlwa_bubble');
+   const user = el.querySelector('[data-message-bubble], .Sixlwa_bubble');
    const assistant = [...el.querySelectorAll('.hWmORq_body')].find(n => n.getClientRects().length);
    return [user, assistant].map(n => {
     const c = getComputedStyle(n);

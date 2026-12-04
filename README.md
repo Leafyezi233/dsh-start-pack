@@ -139,3 +139,23 @@ Dot separates conversational turn completion from engineering task finalization.
 R6 checks that a SideChat handoff and the existing Dot belong to the same native workspace. A mismatch leaves both drafts untouched. Successful handoffs append to the Dot draft without sending it. Internal companions are hidden from ordinary conversation views; host diagnostics still retain the tagged observation. SideChat is offered only on eligible sessions, and next-turn and next-step receipts are distinct.
 
 **Validation:** `npm test` passes on the source checkout. The packed artifact was exercised on Linux DSH 0.2.0-rc.2 and 0.2.1-rc.5 with a local scripted model. DSH rc.5 Web also verified cross-workspace refusal, same-workspace draft insertion, ordinary list visibility, queue/withdraw, and Stop. No Windows desktop or real provider API was tested. Native rich draft restoration and a strict fence on all native submission entry points are not implemented.
+
+### DSH 0.2.2 compatibility investigation
+
+The published host range is unchanged. In an isolated candidate profile with rc.5
+admitted explicitly, a new Assistant can be created and reopened cold; SideChat
+can open, respond, and stop. This does not establish compatibility for existing
+installations:
+
+- Older PowerPack releases seed Assistant logs with a synthetic turn zero.
+  DSH's V3-to-V4 migrator rejects that event because it expects turn one. The
+  compatibility path must not treat this failure as a missing session or
+  replace the user's binding, log, or memory.
+- The new Web composer does not show the first fenced submission while its
+  acknowledgement is delayed in the concurrent A/B browser fixture. Do not
+  advertise equivalent delivery UI until that regression is resolved.
+
+`test/integration/dsh-version-upgrade.mjs` exercises a disposable profile. With
+an explicitly admitted test build, run it once with rc.5 as both host paths to
+check a cold restart, and once with rc.2 then rc.5 to check the legacy-log
+blocker and that it leaves the existing Assistant binding and memory intact.
