@@ -197,8 +197,21 @@ if (playwrightPrefix) {
   }));
   const chat = page.locator(`[data-conversation-session="${dotId}"]`);
   const launcher = page.getByRole('button', { name: 'SideChat', exact: true });
+  await launcher.waitFor({ state: 'visible' });
+  assert.equal(await launcher.getAttribute('aria-disabled'), 'false');
+  assert(await launcher.evaluate(el => {
+   const { width, height } = el.getBoundingClientRect();
+   return width >= 36 && Math.abs(width - height) < 1 && getComputedStyle(el).borderTopLeftRadius === '50%';
+  }), 'SideChat has a visible round trigger without hover');
+  const wingMounted = await launcher.evaluate(el => el.classList.contains('pp-edge'));
   await launcher.click();
   const drawer = page.getByRole('dialog', { name: 'SideChat' });
+  if (wingMounted) {
+   const collapse = page.getByRole('button', { name: 'Collapse SideChat' });
+   await collapse.click();
+   await drawer.waitFor({ state: 'hidden' });
+   await launcher.click();
+  }
   const sideInput = drawer.getByRole('textbox');
   await sideInput.focus();
   assert(await sideInput.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'),
@@ -268,6 +281,23 @@ if (playwrightPrefix) {
    action: 'deliveryStatus', sessionId: dotId, requestId: sentA.requestId,
   })).status, 'recorded');
   await until(bubblesInOrder, 'native transcript retains A then B');
+  // Exercise both known host layouts with the actual injected stylesheet,
+  // even if this profile has no extra tabs or its scripted provider reports no usage.
+  const chromeRules = await page.evaluate(() => {
+   const root = document.createElement('section');
+   const chrome = (assistant, wrapped) => `<header>${assistant ? '<span class="pp-assistant-identity"></span>' : ''}
+    ${wrapped ? '<div class="fixture_tabs">' : ''}<div data-conversation-tabs>tabs</div>${wrapped ? '</div>' : ''}</header>
+    <div data-conversation-content>${assistant ? '<span data-pp-dot-control></span>' : ''}
+    <div data-composer-stat>stat</div><div data-composer-stats>stats</div></div>`;
+   root.innerHTML = [chrome(true, false), chrome(true, true), chrome(false, false)].join('');
+   document.body.append(root);
+   const hidden = el => getComputedStyle(el).display === 'none' || !el.getClientRects().length;
+   const result = [...root.querySelectorAll('[data-conversation-tabs], [data-composer-stat], [data-composer-stats]')].map(hidden);
+   root.remove();
+   return result;
+  });
+  assert.deepEqual(chromeRules, [true, true, true, true, true, true, false, false, false],
+   'Both Assistant layouts hide tab/stats chrome without affecting normal conversations');
   if (tag === 'rc5') {
    const chatTab = page.locator('[data-conversation-tabs] button[role="tab"]').first();
    await chatTab.waitFor({ state: 'attached' });
