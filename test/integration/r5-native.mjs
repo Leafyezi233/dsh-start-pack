@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
-const [installPrefix] = process.argv.slice(2);
+const [installPrefix, playwrightPrefix, chromiumPath] = process.argv.slice(2);
 assert(installPrefix, 'Pass the directory of the standalone DSH npm installation');
 const repo=process.env.POWERPACK_TEST_BUNDLE ?? fileURLToPath(new URL('../../',import.meta.url)), cli=resolve(installPrefix);
 const base=(await import('node:os')).tmpdir();
@@ -97,6 +97,186 @@ assert.deepEqual(await call('dotSession',{action:'handoff',sessionId:A.agent.ses
 assert.equal((await call('dotSession',{})).cwd,cwd);
 console.log('PASS native handoff: canonical workspace mismatch blocked; same workspace accepts the same Dot');
 
+if (playwrightPrefix) {
+ const { chromium } = createRequire(join(resolve(playwrightPrefix), 'package.json'))('playwright-core');
+ const baseUrl = `http://127.0.0.1:${root.webServer.port}`;
+ const urls = [];
+ if (!root.connection.authenticatedUrl) root.emit(root.webServer, 'webserver/entry-url', baseUrl, urls);
+ const url = new URL(root.connection.authenticatedUrl?.(baseUrl) ?? urls.find(item => item.open)?.url ?? baseUrl);
+ const browser = await chromium.launch({ executablePath: chromiumPath });
+ const holdModel = gate('HOLD-DOT');
+ const holdSide = gate('SIDE-B');
+ const allowAskAck = Promise.withResolvers();
+ const allowFirstSend = Promise.withResolvers();
+ const firstSend = Promise.withResolvers();
+ const askAccepted = Promise.withResolvers();
+ const firstRead = Promise.withResolvers();
+ const stops = [], sends = [], lookups = [], pageErrors = [];
+ let webStatus, targetId;
+ function rpcCall(request) {
+  const path = new URL(request.url()).pathname;
+  if (request.method() !== 'POST' || !path.startsWith('/api')) return {};
+  const body = request.postDataJSON() ?? {};
+  return { method: body.method ?? path.slice('/api/'.length), fields: (body.payload ?? body)?.args?.request };
+ }
+ let page;
+ const within = (promise, label) => Promise.race([promise, sleep(15000, undefined, { ref: false }).then(() => {
+  throw new Error('Timed out: ' + label);
+ })]);
+ const until = async (fn, label) => {
+  const timeout = AbortSignal.timeout(14000);
+  while (!await fn()) {
+   if (timeout.aborted) throw new Error('Timed out: ' + label);
+   await sleep(40);
+  }
+ };
+ try {
+  const nativeSessions = root.get('sessionController');
+  targetId = randomUUID();
+  await nativeSessions.create({ sessionId: targetId, workspaceId: workspace.id, agentPreset: 'pp-build' });
+  await nativeSessions.rename({ sessionId: targetId, title: 'Browser acceptance' });
+  const mainSession = root.agents.get(targetId).session;
+  mainSession.append('turn/start', { turn: 0 });
+  mainSession.append('turn/end', { turn: 0, reason: { kind: 'completed' } });
+  page = await browser.newPage({ locale: 'en-US' });
+  page.setDefaultTimeout(12000);
+  page.on('pageerror', error => pageErrors.push(error.message));
+  page.on('response', async response => {
+   if (rpcCall(response.request()).method !== 'powerpack/status') return;
+   const result = (await response.json().catch(() => ({}))).result;
+   webStatus = { ok: result?.ok, sideChat: result?.value?.capabilities?.sideChat, auth: result?.value?.sideChatAuth?.mode,
+    sessions: result?.value?.sessions?.map(row => row.id), error: result?.error?.code };
+  });
+  await page.route(/\/api(?:\/|$)/, async route => {
+   const request = route.request();
+   const { method, fields } = rpcCall(request);
+   if (method === 'powerpack/sidechatAsk' && fields?.prompt === 'SIDE-B') {
+    const response = await route.fetch();
+    askAccepted.resolve((await response.json()).result.value);
+    await allowAskAck.promise;
+    return route.fulfill({ response });
+   }
+   if (method === 'powerpack/sidechatStop') stops.push(fields);
+   if (method === 'powerpack/dotSession' && fields?.action === 'sendFenced') {
+    sends.push(fields);
+    if (fields.text === 'BROWSER-DOT-A') {
+     firstSend.resolve(fields);
+     await allowFirstSend.promise;
+     // Release the one original request after the browser has timed out.
+     // This call belongs to the test transport, never to the client retry path.
+     await fetch(request.url(), { method: 'POST', headers: await request.allHeaders(), body: request.postData() });
+     return route.abort().catch(() => {});
+    }
+   }
+   if (method === 'powerpack/dotSession' && fields?.action === 'deliveryStatus') {
+    lookups.push(fields);
+    const response = await route.fetch();
+    firstRead.resolve((await response.json()).result.value);
+    return route.fulfill({ response });
+   }
+   return route.continue();
+  });
+  await page.goto(url.href);
+  const dotButton = page.getByRole('button', { name: /Dot Chief Assistant/ });
+  const project = page.getByRole('treeitem', { name: /^project$/ }).first();
+  const sideTarget = page.locator(`[data-row-key="session:${targetId}"]`);
+  const onboarding = page.getByRole('dialog').getByRole('button', { name: /^(Continue|Configure later|Close)$/ }).first();
+  for (let attempt = 0; attempt < 3; attempt++) {
+   try {
+    if (await project.getAttribute('aria-expanded', { timeout: 3500 }) === 'false') await project.click({ timeout: 3500 });
+    await sideTarget.click({ timeout: 3500 });
+    break;
+   }
+   catch (error) { if (!await onboarding.isVisible()) throw error; await onboarding.click(); }
+  }
+  const composer = page.locator('[data-composer-card] [contenteditable="true"]');
+  await page.locator(`[data-conversation-session="${targetId}"]`).waitFor();
+  const { createUserMessage } = await host('@deepseek-ai/dsh-llm');
+  const seed = (id, text) => root.agents.get(id).followup(createUserMessage({
+   content: [{ type: 'text', text }], source: { kind: 'user', rpcId: randomUUID() },
+  }));
+  const chat = page.locator(`[data-conversation-session="${dotId}"]`);
+  const launcher = page.getByRole('button', { name: 'SideChat', exact: true });
+  await launcher.click();
+  const drawer = page.getByRole('dialog', { name: 'SideChat' });
+  const sideInput = drawer.getByRole('textbox');
+  await sideInput.fill('SIDE-A');
+  await sideInput.press('Enter');
+  await drawer.getByText('Fixture reply for SIDE-A', { exact: true }).waitFor();
+  const first = await call('sidechatResolve', { targetSessionId: targetId });
+  await sideInput.fill('SIDE-B');
+  await sideInput.press('Enter');
+  const second = await within(askAccepted.promise, 'host accepted the second SideChat question');
+  assert.notEqual(first.requestId, second.requestId);
+  const sending = drawer.getByRole('button', { name: 'Sending…' });
+  await sending.waitFor();
+  assert(await sending.isDisabled());
+  assert.equal(await drawer.getByRole('button', { name: 'Stop', exact: true }).count(), 0);
+  assert.equal(stops.length, 0);
+  allowAskAck.resolve();
+  await drawer.getByRole('button', { name: 'Stop', exact: true }).click();
+  await until(() => stops.length === 1, 'Stop RPC');
+  assert.deepEqual(stops[0], {
+   targetSessionId: targetId, sideSessionId: second.sideSessionId, requestId: second.requestId,
+  });
+  holdSide();
+  await drawer.getByRole('button', { name: 'Close', exact: true }).click();
+  console.log(`PASS DSH Web ${version} SideChat: delayed receipt locks Stop, then Stop addresses the new request exactly once`);
+
+  await dotButton.click();
+  await chat.waitFor();
+  seed(dotId, 'HOLD-DOT');
+  await until(() => texts.includes('HOLD-DOT'), 'fixture entered Dot turn');
+  const a = root.agents.get(dotId);
+  await composer.click();
+  await page.keyboard.insertText('BROWSER-DOT-A');
+  await composer.press('Enter');
+  const sentA = await within(firstSend.promise, 'first fenced Dot send');
+  await page.keyboard.insertText('BROWSER-DOT-B');
+  await composer.press('Enter');
+  await until(() => a.inbox.nextStep.some(m => m.content[0]?.text === 'BROWSER-DOT-B'), 'B reached native inbox before A');
+  assert(!a.inbox.nextStep.some(m => m.source.rpcId === sentA.requestId));
+  const bubblesInOrder = async () => {
+   const a = chat.getByText('BROWSER-DOT-A', { exact: true });
+   const b = chat.getByText('BROWSER-DOT-B', { exact: true });
+   if (await a.count() !== 1 || await b.count() !== 1) return false;
+   const [first, second] = await Promise.all([a.boundingBox({ timeout: 1000 }), b.boundingBox({ timeout: 1000 })]);
+   return first && second && first.y < second.y;
+  };
+  await until(bubblesInOrder, 'bubbles remain A then B after B reaches native inbox');
+  assert.equal((await within(firstRead.promise, 'read-only Dot lookup after timeout')).status, 'unconfirmed');
+  await page.locator('.pp-dot-recovery').getByText(/Delivery unconfirmed/).waitFor();
+  assert.equal(sends.filter(row => row.text === 'BROWSER-DOT-A').length, 1);
+  allowFirstSend.resolve();
+  await until(() => a.inbox.nextStep.some(m => m.source.rpcId === sentA.requestId), 'late A reached native inbox');
+  await page.locator('.pp-dot-recovery').getByText(/Delivery unconfirmed/).waitFor({ state: 'hidden' });
+  assert(lookups.every(row => row.requestId === sentA.requestId));
+  await until(bubblesInOrder, 'bubbles remain A then B after both native inbox receipts');
+  holdModel();
+  const records = () => a.session.ownEvents().filter(event => event.type === 'user/message' &&
+   event.data.content[0]?.text?.startsWith('BROWSER-DOT-'));
+  await until(() => records().length === 2, 'both Dot messages enter real session history');
+  assert.deepEqual(records().map(event => event.data.content[0].text), ['BROWSER-DOT-B', 'BROWSER-DOT-A']);
+  assert.equal((await call('dotSession', {
+   action: 'deliveryStatus', sessionId: dotId, requestId: sentA.requestId,
+  })).status, 'recorded');
+  await until(bubblesInOrder, 'native transcript retains A then B');
+  await page.reload();
+  await chat.waitFor();
+  await until(bubblesInOrder, 'native transcript retains A then B after reloading');
+  assert.deepEqual(pageErrors, []);
+  console.log(`PASS DSH Web ${version} Dot: B admitted first, A timed out, read-only ID lookup, one occurrence each, A/B visual order through reload`);
+ } catch (error) {
+  console.log('FAIL browser', error.stack.replaceAll(url.searchParams.get('token') ?? '[none]', '[redacted]'), pageErrors);
+  console.log('Browser fixture state', webStatus, await page?.locator('[data-conversation-session]').evaluateAll(rows =>
+   rows.map(row => row.dataset.conversationSession)), await page?.locator('.pp-launch').count(), targetId &&
+   (await call('status', { sessionId: targetId })).sessions.some(row => row.id === targetId));
+  process.exitCode = 1;
+ } finally {
+  allowAskAck.resolve(); allowFirstSend.resolve(); holdSide(); holdModel(); await browser.close();
+ }
+}
+
  try {
  const aid=A.agent.session.id,bid=B.agent.session.id;
  const finish=gate('RC5-A');
@@ -131,6 +311,7 @@ console.log('PASS native handoff: canonical workspace mismatch blocked; same wor
  } catch(e){console.log('FAIL sidechat',e.stack);process.exitCode=1}
  try {
  const a=root.agents.get(dot.dotSessionId);
+ await a.whenIdle();
  const start=gate('HOLD-DOT');
  const {createUserMessage}=await host('@deepseek-ai/dsh-llm');
  assert.equal(typeof createUserMessage,'function');
@@ -144,16 +325,25 @@ console.log('PASS native handoff: canonical workspace mismatch blocked; same wor
  const send=(requestId,text,turn=d.turn)=>call('dotSession',{action:'sendFenced',...k,turn,requestId,text});
  assert.deepEqual(await send(id,'SECOND-DOT contact name@example.com'),{accepted:true,mode:'steer'});
  assert.deepEqual(await send(id,'SECOND-DOT contact name@example.com'),{accepted:true,mode:'existing'});
- const queued=await send(randomUUID(),'THIRD-DOT',d.turn-1);
+ const readDelivery = requestId => call('dotSession', { action: 'deliveryStatus', sessionId: d.sessionId, requestId });
+ assert.equal((await readDelivery(id)).status, 'steering');
+ assert.equal((await rpc('dotSession', { action: 'deliveryStatus', sessionId: A.agent.session.id, requestId: id })).ok, false);
+ const withdrawnId = randomUUID();
+ const queued=await send(withdrawnId,'THIRD-DOT',d.turn-1);
  assert.deepEqual(queued,{accepted:true,mode:'queue'});
+ assert.equal((await readDelivery(withdrawnId)).status, 'queued');
  assert.equal(a.inbox.nextStep.filter(x=>x.source?.rpcId===id).length,1);
  const row=a.inbox.nextTurn.find(x=>x.content.some(b=>b.text==='THIRD-DOT'));assert(row);
  const withdrawn=await call('dotSession',{action:'withdrawQueue',...k,itemId:row.id,expectedText:'THIRD-DOT'});
  assert.deepEqual(withdrawn,{accepted:true,text:'THIRD-DOT'});
  assert(!a.inbox.nextTurn.some(x=>x.id===row.id));
+ assert.equal((await readDelivery(withdrawnId)).status, 'unconfirmed');
+ const keptId = randomUUID();
+ assert.deepEqual(await send(keptId, 'PRESERVED-DOT-QUEUE', d.turn-1), {accepted:true,mode:'queue'});
  const stop=await call('dotSession',{action:'stopTurn',...k});assert(stop.accepted);
+ assert(['queued', 'recorded'].includes((await readDelivery(keptId)).status));
  start();
- console.log('PASS native Dot: current-turn steer, idempotence, stale-turn queue, exact plain-text withdraw, native stop');
+ console.log('PASS native Dot: current-turn steer, idempotence, stale-turn queue, exact read and withdrawal, Stop preserves another queued message');
  } catch(e){console.log('FAIL dot',e.stack);process.exitCode=1}
  try {
  const a=root.agents.get(dotId),runtime=root.get('ppRuntime');

@@ -18,7 +18,7 @@ if (inRepo) {
   client = await read('../payload/dot-native.js');
   receipts = await read('../payload/worker-receipts.js');
 }
-const {dotAdmissionAction,createDotDeliveryIdentity,dotTurnAction}=host;
+const {dotAdmissionAction,createDotDeliveryIdentity,dotTurnAction,dotDeliveryStatus}=host;
 const {startFencedDotSend,dotDeliveryFence,createDotRecoveryStore,dotCanRouteOrdinary}=vm.runInNewContext(client+'\n({startFencedDotSend,dotDeliveryFence,createDotRecoveryStore,dotCanRouteOrdinary})');
 const project=vm.runInNewContext(receipts+'\nworkerInputReceipts',{sessionEvents:s=>s.events});
 const clone=v=>JSON.parse(JSON.stringify(v));
@@ -51,7 +51,24 @@ test('requestId replay is idempotent even after native removal; changed content 
   assert.deepEqual(f.send(),{accepted:true,mode:'existing'});assert.equal(f.send({text:'different'}).reason,'request-id-conflict');assert.deepEqual(f.calls,['steer']);
 });
 test('malformed native send cannot create an inbox occurrence',()=>{
-  const f=hostFixture();for(const patch of [{requestId:'bad'},{text:'   '},{turn:null},{text:'x'.repeat(64001)}])assert.equal(f.send(patch).accepted,false);assert.deepEqual(f.calls,[]);
+  const f=hostFixture();for(const patch of [{requestId:'bad'},{text:'   '},{turn:undefined},{submittedAt:-1},{text:'x'.repeat(64001)}])assert.equal(f.send(patch).accepted,false);assert.deepEqual(f.calls,[]);
+});
+test('read-only Dot lookup distinguishes the exact inbox occurrence from session history', () => {
+  const f = hostFixture();
+  f.send({submittedAt: 42});
+  const [message] = f.agent.inbox.nextStep;
+  const {requestId} = f.base;
+  assert.equal(message.source.powerpackSubmittedAt, 42);
+  assert.equal(dotDeliveryStatus(requestId, f.events, f.agent.inbox).status, 'steering');
+  assert.equal(dotDeliveryStatus(randomUUID(), f.events, f.agent.inbox).status, 'unconfirmed');
+  const splice = data => ({type:'agent/inbox/spliced',data:{target:'next-step',start:0,...data}});
+  const disk = [splice({inserted:[message]})];
+  assert.equal(dotDeliveryStatus(requestId, disk).status, 'steering');
+  disk.push(splice({removedCount:1,inserted:[]}));
+  assert.equal(dotDeliveryStatus(requestId, disk).status, 'unconfirmed');
+  disk.push({type:'user/message',data:message});
+  assert.equal(dotDeliveryStatus(requestId, disk).status, 'recorded');
+  assert.deepEqual(f.calls,['steer']);
 });
 test('stop and queue operations also reject replaced instance identity',async()=>{
   const f=hostFixture();await assert.rejects(dotTurnAction({agent:f.agent,controller:{cancel:()=>assert.fail('not allowed')},current:()=>true,instanceId:f.instanceId,request:{sessionId:'dot',instanceId:'old',turn:7,action:'stopTurn'}}),/binding changed/);
@@ -59,7 +76,19 @@ test('stop and queue operations also reject replaced instance identity',async()=
 function browserFixture(){let draft='one',retired,abandoned=0;const calls=[],recovered=[],confirmed=[];const current=()=>true;const native={binding:{session:{beginSubmission(input){retired=input.onRetire;return {requestId:randomUUID(),abandon(){abandoned++;}};}}},editor:{state:{getSnapshot:()=>({phase:'plain',draft,attachmentIds:[],occurrences:[]})},setDraft:t=>draft=t}};
   return {native,current,calls,recovered,confirmed,retire:()=>retired?.({reason:'observed'}),draft:()=>draft,abandoned:()=>abandoned,start:send=>startFencedDotSend({native,current,fence:{instanceId:'i',turn:7},send:fields=>{calls.push(fields);return send(fields);},recover:(...args)=>recovered.push(args),confirm:id=>confirmed.push(id)})};}
 test('fenced native send releases the input immediately and sends once',async()=>{const f=browserFixture();let resolve;assert.equal(f.start(()=>new Promise(r=>{resolve=r;})),true);assert.equal(f.draft(),'');assert.equal(f.calls.length,1);resolve({accepted:true,mode:'steer'});await flush();assert.equal(f.recovered.length,0);assert.equal(f.abandoned(),0);});
-test('unknown send outcome preserves text for explicit recovery and does not resend',async()=>{const f=browserFixture();f.start(async()=>{throw Error('disconnect');});await flush();assert.equal(f.calls.length,1);assert.equal(f.recovered[0][0],'one');assert.equal(f.recovered[0][1],'send-uncertain');assert.equal(f.abandoned(),1);});
+test('unknown send outcome preserves the native echo and recovery text without resending', async () => {
+  const f = browserFixture();
+  f.start(async () => { throw Error('disconnect'); });
+  await flush();
+  const [text, status, id, dismiss] = f.recovered[0];
+  assert.equal(text, 'one');
+  assert.equal(status, 'send-uncertain');
+  assert.equal(id, f.calls[0].requestId);
+  assert.equal(f.abandoned(), 0);
+  dismiss();
+  assert.equal(f.abandoned(), 1);
+  assert.equal(f.calls.length, 1);
+});
 test('native observed delivery wins over a late RPC failure',async()=>{const f=browserFixture();let reject;f.start(()=>new Promise((_,r)=>{reject=r;}));f.retire();reject(Error('disconnect'));await flush();assert.equal(f.recovered.length,0);assert.equal(f.abandoned(),0);});
 test('native fence allows lagged status poll (live turn >= fence.turn) and rejects stale client (live turn < fence.turn)',()=>{
   const s=f=>({getSnapshot:()=>({value:{dotDelivery:f}})});

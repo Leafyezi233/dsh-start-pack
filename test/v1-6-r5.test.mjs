@@ -2,23 +2,42 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
-import {setImmediate as tick} from 'node:timers/promises';
 const s=await readFile(new URL('../lib/client.js',import.meta.url),'utf8');
 const extract=(a,b)=>s.slice(s.indexOf('function '+a+'('),s.indexOf('function '+b+'('));
-const serial=runInNewContext(extract('serialDotRequests','createDotNavigation')+'\nserialDotRequests');
-test('three fast plain sends dispatch in submission order even while the first transport waits',async()=>{
- const wait=Promise.withResolvers(),seen=[];
- const run=serial(async n=>{seen.push(n);if(n===1)await wait.promise;return n});
- const sends=[run(1),run(2),run(3)];await tick();assert.deepEqual(seen,[1]);
- wait.resolve();assert.deepEqual(await Promise.all(sends),[1,2,3]);assert.deepEqual(seen,[1,2,3]);
+test('each Dot RPC dispatches while its predecessor is unconfirmed',async()=>{
+ const id='fedcba98-7654-3210-9876-543210abcdef';
+ const wait=Promise.withResolvers(), seen=[];
+ const create=runInNewContext(extract('createDotNavigation','BlankModes')+'\ncreateDotNavigation',
+   {validDotId:x=>x===id, NAMESPACE:'powerpack',AbortSignal});
+ const dot=create({get:()=>({rpc:{call:async (_path,_method,{args:{request}})=>{
+   if (request.action==='binding') return {ok:true,value:{dotSessionId:id}};
+   seen.push(request.requestId);
+   if (request.requestId==='A') await wait.promise;
+   return {ok:true,value:{accepted:true}};
+ }}})});
+ await dot.binding(new AbortController().signal);
+ const a=dot.sendFenced(id,{requestId:'A'},()=>true);
+ const b=dot.sendFenced(id,{requestId:'B'},()=>true);
+ assert.equal((await b).accepted,true);
+ assert.deepEqual(seen,['A','B']);
+ const failure=assert.rejects(a,/timeout/);
+ wait.reject(Error('timeout'));
+ await failure;
+ assert.equal(dot.sendFenced(id,{requestId:'C'},()=>false).reason,'binding-changed');
+ assert.deepEqual(seen,['A','B']);
 });
-test('unknown prior transport never causes waiting submissions to be sent automatically',async()=>{
- const wait=Promise.withResolvers(),seen=[];
- const run=serial(async n=>{seen.push(n);if(n===1)await wait.promise;return n});
- const a=run(1), b=run(2), c=run(3);const failure=assert.rejects(a,/offline/);
- wait.reject(Error('offline'));await failure;
- assert.equal((await b).reason,'predecessor-unconfirmed');assert.equal((await c).accepted,false);
- assert.deepEqual(seen,[1]);assert.equal(await run(4),4);
+test('native bubble seats keep send order through out-of-order inbox and transcript handoffs',()=>{
+ const {dotPendingInputs,dotOrderedRows}=runInNewContext(extract('dotPendingInputs','bindDotBubbleOrder')+'\n({dotPendingInputs,dotOrderedRows})');
+ const a={requestId:'A',placement:'steering'},b={requestId:'B',placement:'steering'};
+ const echo=id=>({source:{kind:'user',rpcId:id}});
+ const inbox={'next-step':[echo('B')]};
+ const rank=row=>({A:1,B:2})[row.requestId??row.source?.rpcId];
+ const initial=dotPendingInputs([a,b],inbox,new Set());
+ assert.deepEqual(Array.from(initial),[b,a]);
+ assert.deepEqual(Array.from(dotOrderedRows(initial,rank)),[a,b]);
+ const reply={kind:'assistant'};
+ assert.deepEqual(Array.from(dotOrderedRows([echo('B'),reply,a],rank)),[a,reply,echo('B')]);
+ assert.deepEqual(Array.from(dotOrderedRows([echo('B'),reply,echo('A')],rank)),[echo('A'),reply,echo('B')]);
 });
 test('literal email may steer and restore; a real native reference is not flattened',()=>{
  const {dotCanRoute,dotQueueText}=runInNewContext(extract('dotSubmissionMode','dotDeliveryFence')+'\n({dotCanRoute,dotQueueText})');
