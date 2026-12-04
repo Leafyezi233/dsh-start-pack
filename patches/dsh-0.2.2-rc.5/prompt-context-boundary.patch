@@ -1,0 +1,83 @@
+--- a/packages/core/system-prompt/src/index.ts
++++ b/packages/core/system-prompt/src/index.ts
+@@ -335,7 +335,8 @@
+  * @returns one entry per contributing context that rendered to non-empty text.
+  */
+ export function renderContextSections(assembly: PromptAssembly): ContextSnapshotSection[] {
+-  return assembly.contexts
++  const contexts = assembly.contexts.map(context => validateRuntimeContext(context))
++  return contexts
+     .map(context => ({
+       name: context.name,
+       text: context.interpolate === false ? context.text : interpolate(context, assembly.variables, 'context'),
+@@ -383,13 +384,22 @@
+   return result + text.slice(last)
+ }
+ 
++/** Validate the final context without inferring optionality from its name. */
++function validateRuntimeContext(context: AssembledContext, provider?: PromptContext): AssembledContext {
++  if (typeof context.text === 'string') return context
++  // Opt in explicitly: do not drop a required or unidentified contribution.
++  if (context.text === undefined && provider?.required === false) return { ...context, text: '' }
++  const name = typeof context.name === 'string' && /^[\w:.-]{1,96}$/u.test(context.name) ? context.name : '(unidentified)'
++  throw new TypeError(`Runtime context "${name}" must provide text; stopped before sending the model request`)
++}
++
+ /** Resolve one registered runtime fact without assembling sections or tools. */
+ function resolveContext(entry: PromptContext, context: AssembleContext): AssembledContext {
+-  return {
++  return validateRuntimeContext({
+     name: entry.name,
+     text: typeof entry.text === 'function' ? entry.text(context) : entry.text,
+     ...entry.interpolate !== undefined ? { interpolate: entry.interpolate } : {},
+-  }
++  }, entry)
+ }
+ 
+ /** One tool-schema provider stored in a prompt layer. */
+@@ -596,7 +606,7 @@
+       const provider = providers.get(accepted.name)
+       required.delete(accepted.name)
+       if (suppressed && provider?.required !== true) continue
+-      contexts.push(provider === undefined ? accepted : resolveContext(provider, context))
++      contexts.push(provider === undefined ? validateRuntimeContext(accepted) : resolveContext(provider, context))
+     }
+     for (const provider of required.values()) {
+       const index = contexts.findIndex((entry) => {
+@@ -685,13 +695,16 @@
+       scopeTarget(this, scope), 'system-prompt/assemble', assembly, context,
+       () => Promise.resolve(assembly),
+     )
+-    if (completeSection === undefined && !runtimeContextSuppressed) return { ...transformed, tools }
++    if (completeSection === undefined && !runtimeContextSuppressed) {
++      return { ...transformed, tools, contexts: transformed.contexts.map(entry => validateRuntimeContext(entry, contextByName.get(entry.name))) }
++    }
+     const requiredContexts = new Set([...contextByName.values()].filter(entry => entry.required === true).map(entry => entry.name))
+     return {
+       ...transformed,
+       tools,
+       sections: completeSection === undefined ? transformed.sections : [completeSection],
+-      contexts: runtimeContextSuppressed ? transformed.contexts.filter(entry => requiredContexts.has(entry.name)) : transformed.contexts,
++      contexts: (runtimeContextSuppressed ? transformed.contexts.filter(entry => requiredContexts.has(entry.name)) : transformed.contexts)
++        .map(entry => validateRuntimeContext(entry, contextByName.get(entry.name))),
+     }
+   }
+ }
+--- a/packages/context/harness-dev-context/src/index.ts
++++ b/packages/context/harness-dev-context/src/index.ts
+@@ -141,6 +141,7 @@
+     name: HARNESS_SOURCE,
+     order: ctx.systemPrompt.getContextOrder('HARNESS_SOURCE'),
+     interpolate: false,
++    required: false,
+     text: `Current DeepSeek Harness implementation checkout: ${JSON.stringify(SOURCE_ROOT)}.`,
+   })
+   ctx.systemPrompt.section({
+@@ -153,6 +154,7 @@
+     name: WEB_SURFACE,
+     order: ctx.systemPrompt.getContextOrder('WEB_SURFACE'),
+     interpolate: false,
++    required: false,
+     text: () => `Current DeepSeek Harness Web GUI URL: ${JSON.stringify(ctx.webApp.getAdvertisedUrl())}.`,
+   })
+ }

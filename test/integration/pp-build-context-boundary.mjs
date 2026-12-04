@@ -60,50 +60,61 @@ await root.agentDefaultModel.saveSelection({provider,model});
 const cwd=join(home,'project');await mkdir(cwd);const workspace=await root.workspaceRegistry.create(cwd);
 await writeFile(join(cwd,'AGENTS.md'),'# Local fixture\nWhen reading, preserve the original file.\n');
 const plans=[
- {label:'fresh-no-return',repeat:false,inject:false,withOutput:false,long:false},
- {label:'same-session-long-return',repeat:true,inject:false,withOutput:true,long:true},
- {label:'missing informational host hint',repeat:false,inject:'app:web-surface',withOutput:true,long:false},
- {label:'missing required context',repeat:false,inject:'sandbox:policy',blocked:true,withOutput:true,long:false},
+ {label:'normal read and second request',mode:'normal',withOutput:true},
+ {label:'explicitly optional missing at assembly and refresh',mode:'always',required:false,withOutput:true},
+ {label:'explicitly optional missing only at refresh',mode:'refresh-only',required:false,withOutput:true},
+ {label:'same-name required provider missing only at refresh',mode:'refresh-only',required:true,blocked:true,withOutput:true},
+ {label:'unmarked third-party provider missing',mode:'always',name:'fixture:third-party',blocked:true,withOutput:true},
+ {label:'interpolated required policy missing',mode:'always',name:'fixture:approval-policy',required:true,interpolate:true,blocked:true,withOutput:true},
+ {label:'explicitly optional but non-string data',mode:'always',required:false,badValue:{unexpected:'never logged'},blocked:true,withOutput:true},
 ];
 let current,offs=[];
 try{
  for(const plan of plans){
   const filePath=join(cwd,plan.long?'第二次 handoff.md':'交接 handoff.md');
   await writeFile(filePath,plan.long?Array.from({length:260},(_,i)=>'Line '+i+': '+'synthetic content '.repeat(18)).join('\n'):'synthetic file content');
-  if(!plan.repeat){
+  {
    const preset='pp-build';
    const {agent}=await root.agents.create({sessionId:randomUUID(),meta:{cwd,workspaceId:workspace.id,agentPreset:preset,title:'PTC trace fixture'},agentOptions:{provider,model},setup:ctx=>root.agentPresets.mount(ctx,preset).then(()=>undefined)});
    root.permissionPresets.set(agent.session,'workspace-write');
    current=agent;
    offs.push(agent.ctx.on('agent/error',x=>{if(test)test.errors.push({message:x.error?.message,stack:x.error?.stack?.split('\n').slice(1,4).map(y=>y.replace(process.cwd()+'/',''))})}));
-   offs.push(agent.ctx.on('system-prompt/assemble',async (_assembly,params,next)=>{
-    const a=await next();
-    if(params.agent?.id!==current.id||!test)return a;
-    const outer=current.session.ownEvents().slice(test.eventIndex).some(e=>e.type==='tool/result');
-    if(test.inject&&outer) {
-     const existing = a.contexts.find(x => x.name === test.inject);
-     assert.ok(existing, 'test must target a real host context slot');
-     const {text: _text, ...missing} = existing;
-     test.injected = true;
-     return {...a,contexts:a.contexts.map(x=>x===existing?{...missing,interpolate:false, ...(test.blocked?{required:true}:{})}:x)};
-    }
-    return a;
+   offs.push(agent.ctx.systemPrompt.context({
+    name:plan.name??'app:web-surface',order:100,interpolate:plan.interpolate??false, ...(plan.required===undefined?{}:{required:plan.required}),
+    text:()=>{
+     const es=agent.session.ownEvents().slice(test?.eventIndex??Infinity);
+     const afterResult=es.some(e=>e.type==='tool/result');
+     const afterStep2=es.some(e=>e.type==='step/start'&&e.data.step===2);
+     if(test) test.observations.push({afterResult,afterStep2});
+     if(afterResult && (plan.mode==='always'||(plan.mode==='refresh-only'&&afterStep2))) return plan.badValue;
+     return 'local informational hint';
+    },
    }));
+   offs.push(agent.ctx.on('system-prompt/assemble',async (_assembly,_context,next)=>{
+    const result=await next();
+    const item=result.contexts?.find(x=>x.name==='app:web-surface');
+    if(test && item) test.outputShapes.push({keys:Object.keys(item),type:typeof item.text});
+    return result;
+   },{prepend:true}));
+
   }
   const eventIndex=current.session.ownEvents().length;
-  test={...plan,path:filePath,eventIndex,bodyCalls:0,readbacks:0,errors:[]};
+  test={...plan,path:filePath,eventIndex,bodyCalls:0,readbacks:0,errors:[],observations:[],outputShapes:[]};
   current.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'PTC-FIXTURE:'+plan.label}]}));
   let timer;
   try{await Promise.race([current.whenIdle(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('fixture timeout')),13000)})]);}finally{clearTimeout(timer)}
-  if(plan.inject) assert.equal(test.injected,true,'integration fault must actually be injected');
   const events=current.session.ownEvents().slice(eventIndex).filter(e=>['step/start','step/end','tool/ptc-dispatch','tool/result','turn/end'].includes(e.type)).map(e=>({type:e.type,step:e.data.step??null,success:e.type==='tool/ptc-dispatch'?!e.data.isError:e.type==='tool/result'?!e.data.message.isError:null,reason:e.data.reason?.kind??null}));
-  console.log(JSON.stringify({label:test.label,readbacks:test.readbacks,errors:test.errors,events}));
-  assert.equal(events.filter(x=>x.type==='tool/ptc-dispatch'&&x.success).length,1);
+  console.log('CONTEXT '+JSON.stringify({label:test.label,readbacks:test.readbacks,errors:test.errors,events,observations:test.observations,outputShapes:test.outputShapes}));
   assert.equal(events.filter(x=>x.type==='tool/result'&&x.success).length,1);
-  assert.equal(events.filter(x=>x.type==='step/start').length,plan.blocked?1:2);
-  assert.equal(test.readbacks,plan.blocked?0:1);
-  if(plan.blocked) assert.match(test.errors[0]?.message ?? '', /sandbox:policy must provide text/);
-  else assert.deepEqual(test.errors, []);
+  if(plan.blocked){
+   assert.equal(test.readbacks,0);
+   assert.match(test.errors[0]?.message??'',/Runtime context ".*" must provide text/);
+   assert(!test.errors[0].message.includes('never logged'));
+   assert.equal(events.filter(x=>x.type==='step/start').length,plan.mode==='refresh-only'?2:1);
+  } else {
+   assert.equal(test.readbacks,1);
+   assert.deepEqual(test.errors,[]);
+  }
  }
 }finally{
  for(const off of offs)off?.();
