@@ -1,10 +1,63 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDotConcierge, createNativeDot } from '../lib/dot-concierge.js';
 import { createAgent, createHost, loadHost } from './host-fixture.mjs';
+
+test('opening a saved blank Dot reserves it without changing its identity', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'dot-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const dotSessionId = randomUUID();
+	const header = { cwd: directory, agentPreset: 'pp-dot' };
+	const events = [];
+	let closed = 0;
+	const services = {
+		sessionController: {
+			create() { assert.fail('a saved Dot should keep its native session'); },
+			async rename({ sessionId }) {
+				assert.equal(sessionId, dotSessionId);
+				assert.equal(closed, 1, 'reservation is durable before native session starts');
+			},
+		},
+		sessionQuery: {
+			async observeSession(id) {
+				assert.equal(id, dotSessionId);
+				return { header, events, [Symbol.dispose]() {} };
+			},
+		},
+		sessionPersistence: {
+			async open(id, mode) {
+				assert.equal(id, dotSessionId);
+				assert.equal(mode, 'write');
+				return {
+					async read() { return { events }; },
+					async append(batch) { events.push(...batch); },
+					async close() { closed++; },
+				};
+			},
+		},
+		workspaceRegistry: {
+			async create(cwd) {
+				assert.equal(cwd, directory);
+				return { async attachSession(id) { assert.equal(id, dotSessionId); } };
+			},
+		},
+	};
+	await writeFile(join(directory, 'state.json'), JSON.stringify({ dotSessionId }));
+	const dot = await createNativeDot({ get: key => services[key] }, { directory });
+	const owner = { peer: { principal: { kind: 'owner' } } };
+	assert.equal((await dot.remote(owner, {})).dotSessionId, dotSessionId);
+	assert.deepEqual(events.map(({seq, type, data}) => ({seq, type, data})), [
+		{ seq: 0, type: 'turn/start', data: { turn: 1 } },
+		{ seq: 1, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+	]);
+	assert.equal((await dot.remote(owner, {})).dotSessionId, dotSessionId);
+	assert.equal(closed, 1);
+	assert.equal(events.length, 2);
+});
 
 test('Chat pins the native read-only sandbox and limits tools to reads', async (t) => {
 	const fixture = await loadHost();

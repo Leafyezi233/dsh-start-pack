@@ -64,6 +64,7 @@ class Fixture extends LlmAdapter {
   yield {type:'text-delta',index:0,text:answer};
   if(gates.has(match)) await Promise.race([gates.get(match).promise,sleep(12000,undefined,{signal})]);
   yield {type:'block-end',index:0,block:{type:'text',text:answer}};
+  yield {type:'usage',usage:{inputTokens:1100,outputTokens:200,totalTokens:1300,cacheReadTokens:550}};
   yield {type:'finish',reason:{kind:'stop'}};
  }
 }
@@ -222,6 +223,7 @@ if (playwrightPrefix) {
    await launcher.click();
   }
   const sideInput = drawer.getByRole('textbox');
+  await until(() => sideInput.isEnabled(), 'SideChat textarea is enabled');
   await sideInput.focus();
   assert(await sideInput.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'),
    'SideChat shows the existing focus ring on its textarea');
@@ -250,8 +252,9 @@ if (playwrightPrefix) {
 
   await dotButton.click();
   await chat.waitFor();
-  await sideTarget.click();
-  await chat.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Assistant options', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'New session', exact: true }).first().click();
+  await page.locator(`[data-conversation-content][data-conversation-session]:not([data-conversation-session="${dotId}"]):visible`).waitFor();
   await dotButton.click();
   await chat.waitFor();
   seed(dotId, 'HOLD-DOT');
@@ -276,6 +279,11 @@ if (playwrightPrefix) {
   await until(bubblesInOrder, 'bubbles remain A then B after B reaches native inbox');
   assert.equal((await within(firstRead.promise, 'read-only Dot lookup after timeout')).status, 'unconfirmed');
   await page.locator('.pp-dot-recovery').getByText(/Delivery unconfirmed/).waitFor();
+  if (version.startsWith('0.2.2')) {
+   const firstBubble = chat.locator('[data-pp-dot-placeholder] > span').filter({ hasText: /^BROWSER-DOT-A$/ });
+   await until(async () => await firstBubble.getAttribute('aria-busy') === 'false' &&
+    /Delivery unconfirmed/.test(await firstBubble.getAttribute('title')), 'timed-out bubble reports delivery uncertainty');
+  }
   assert.equal(sends.filter(row => row.text === 'BROWSER-DOT-A').length, 1);
   allowFirstSend.resolve();
   await until(() => a.inbox.nextStep.some(m => m.source.rpcId === sentA.requestId), 'late A reached native inbox');
@@ -341,15 +349,11 @@ if (playwrightPrefix) {
   await privateMemory.click();
   await page.getByText('No saved notes yet.', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Back to Assistant options' }).click();
-  await chat.evaluate(node => {
-   const stats = node.ownerDocument.createElement('div');
-   stats.dataset.composerStats = '';
-   stats.innerHTML = '<span>12.3K tok</span><span>Cache hit 42%</span>';
-   node.prepend(stats);
-  });
   await page.getByRole('button', { name: 'Session statistics', exact: true }).click();
-  await page.locator('.pp-dot-stats-list').getByText('12.3K tok', { exact: true }).waitFor();
-  await page.locator('.pp-dot-stats-list').getByText('Cache hit 42%', { exact: true }).waitFor();
+  const stats = page.locator('.pp-dot-stats-list');
+  await stats.getByText(/Cache hit \d+%/).waitFor();
+  assert((await stats.locator('li').allTextContents()).some(row => /tok\/s|steps/.test(row)),
+   'Assistant options include both native activity and usage statistics');
   await page.keyboard.press('Escape');
   assert.equal(await assistantOptions.getAttribute('aria-expanded'), 'false');
   await sideTarget.click();

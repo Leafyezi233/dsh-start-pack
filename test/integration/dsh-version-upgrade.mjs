@@ -84,6 +84,8 @@ if (process.argv[2] !== '--phase') {
     for (let i = 0; i < 150 && !a.session.ownEvents().some(e => e.type === 'user/message'); i++) await sleep(40);
     for (let i = 0; i < 150 && a.status === 'running'; i++) await sleep(40);
     assert(a.session.ownEvents().some(e => e.type === 'user/message' && JSON.stringify(e.data).includes(messageId)));
+    if (hostVersion.startsWith('0.2.2'))
+      assert.deepEqual(a.session.ownEvents().filter(event => event.type === 'turn/start').map(event => event.data.turn), [1, 2]);
     await ctx.sessions.flush(a.session);
     await writeFile(stateFile, JSON.stringify({ dotSessionId, hostVersion }));
     console.log(`PASS ${hostVersion} persisted history and Dot memory in an isolated DSH_HOME`);
