@@ -55,10 +55,16 @@ class Fixture extends LlmAdapter {
   texts.push(last);
   const match=last.match(/(?:SIDE-A|SIDE-B|HOLD-DOT|SECOND-DOT|THIRD-DOT|RC5-A|RC5-B)/)?.[0]??'LOCAL';
   const answer=scenario==='START-WORKER'?'Worker received':scenario==='MODIFY-WORKER'?'Change received while worker runs':scenario==='WORKER-HOLD'?'Synthetic result from worker':'Fixture reply for '+match;
+  if(match==='HOLD-DOT') {
+   yield {type:'block-start',index:1,blockType:'reasoning'};
+   yield {type:'reasoning-delta',index:1,text:'fixture trace not intended for Assistant display'};
+   yield {type:'block-end',index:1,block:{type:'reasoning',text:'fixture trace not intended for Assistant display'}};
+  }
   yield {type:'block-start',index:0,blockType:'text'};
   yield {type:'text-delta',index:0,text:answer};
   if(gates.has(match)) await Promise.race([gates.get(match).promise,sleep(12000,undefined,{signal})]);
   yield {type:'block-end',index:0,block:{type:'text',text:answer}};
+  yield {type:'usage',usage:{inputTokens:1100,outputTokens:200,totalTokens:1300,cacheReadTokens:550}};
   yield {type:'finish',reason:{kind:'stop'}};
  }
 }
@@ -197,9 +203,27 @@ if (playwrightPrefix) {
   }));
   const chat = page.locator(`[data-conversation-session="${dotId}"]`);
   const launcher = page.getByRole('button', { name: 'SideChat', exact: true });
+  await launcher.waitFor({ state: 'visible' });
+  assert.equal(await launcher.getAttribute('aria-disabled'), 'false');
+  const isCircle = el => {
+   const { width, height } = el.getBoundingClientRect();
+   const style = getComputedStyle(el);
+   return width >= 36 && Math.abs(width - height) < 1 && style.borderTopLeftRadius === '50%'
+    && (!CSS.supports('corner-shape', 'round') || ['round', 'superellipse(1)'].includes(style.getPropertyValue('corner-top-left-shape')));
+  };
+  assert(await launcher.evaluate(isCircle), 'SideChat has a visible circular trigger without hover');
+  const wingMounted = await launcher.evaluate(el => el.classList.contains('pp-edge'));
   await launcher.click();
   const drawer = page.getByRole('dialog', { name: 'SideChat' });
+  if (wingMounted) {
+   const collapse = page.getByRole('button', { name: 'Collapse SideChat' });
+   assert(await collapse.evaluate(isCircle), 'SideChat close arrow also uses a true circle');
+   await collapse.click();
+   await drawer.waitFor({ state: 'hidden' });
+   await launcher.click();
+  }
   const sideInput = drawer.getByRole('textbox');
+  await until(() => sideInput.isEnabled(), 'SideChat textarea is enabled');
   await sideInput.focus();
   assert(await sideInput.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'),
    'SideChat shows the existing focus ring on its textarea');
@@ -228,8 +252,9 @@ if (playwrightPrefix) {
 
   await dotButton.click();
   await chat.waitFor();
-  await sideTarget.click();
-  await chat.waitFor({ state: 'hidden' });
+  await page.getByRole('button', { name: 'Assistant options', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'New session', exact: true }).first().click();
+  await page.locator(`[data-conversation-content][data-conversation-session]:not([data-conversation-session="${dotId}"]):visible`).waitFor();
   await dotButton.click();
   await chat.waitFor();
   seed(dotId, 'HOLD-DOT');
@@ -243,6 +268,7 @@ if (playwrightPrefix) {
   await composer.press('Enter');
   await until(() => a.inbox.nextStep.some(m => m.content[0]?.text === 'BROWSER-DOT-B'), 'B reached native inbox before A');
   assert(!a.inbox.nextStep.some(m => m.source.rpcId === sentA.requestId));
+  if (version.startsWith('0.2.2')) await chat.locator('[data-pp-dot-placeholder]').getByText('BROWSER-DOT-A', { exact: true }).waitFor();
   const bubblesInOrder = async () => {
    const a = chat.getByText('BROWSER-DOT-A', { exact: true });
    const b = chat.getByText('BROWSER-DOT-B', { exact: true });
@@ -253,6 +279,11 @@ if (playwrightPrefix) {
   await until(bubblesInOrder, 'bubbles remain A then B after B reaches native inbox');
   assert.equal((await within(firstRead.promise, 'read-only Dot lookup after timeout')).status, 'unconfirmed');
   await page.locator('.pp-dot-recovery').getByText(/Delivery unconfirmed/).waitFor();
+  if (version.startsWith('0.2.2')) {
+   const firstBubble = chat.locator('[data-pp-dot-placeholder] > span').filter({ hasText: /^BROWSER-DOT-A$/ });
+   await until(async () => await firstBubble.getAttribute('aria-busy') === 'false' &&
+    /Delivery unconfirmed/.test(await firstBubble.getAttribute('title')), 'timed-out bubble reports delivery uncertainty');
+  }
   assert.equal(sends.filter(row => row.text === 'BROWSER-DOT-A').length, 1);
   allowFirstSend.resolve();
   await until(() => a.inbox.nextStep.some(m => m.source.rpcId === sentA.requestId), 'late A reached native inbox');
@@ -268,6 +299,24 @@ if (playwrightPrefix) {
    action: 'deliveryStatus', sessionId: dotId, requestId: sentA.requestId,
   })).status, 'recorded');
   await until(bubblesInOrder, 'native transcript retains A then B');
+  assert.equal(await chat.locator('[data-pp-dot-placeholder]').count(), 0, 'native history replaces every local seat');
+  // Exercise both known host layouts with the actual injected stylesheet,
+  // even if this profile has no extra tabs or its scripted provider reports no usage.
+  const chromeRules = await page.evaluate(() => {
+   const root = document.createElement('section');
+   const chrome = (assistant, wrapped) => `<header>${assistant ? '<span class="pp-assistant-identity"></span>' : ''}
+    ${wrapped ? '<div class="fixture_tabs">' : ''}<div data-conversation-tabs>tabs</div>${wrapped ? '</div>' : ''}</header>
+    <div data-conversation-content>${assistant ? '<span data-pp-dot-control></span>' : ''}
+    <div data-composer-stat>stat</div><div data-composer-stats>stats</div></div>`;
+   root.innerHTML = [chrome(true, false), chrome(true, true), chrome(false, false)].join('');
+   document.body.append(root);
+   const hidden = el => getComputedStyle(el).display === 'none' || !el.getClientRects().length;
+   const result = [...root.querySelectorAll('[data-conversation-tabs], [data-composer-stat], [data-composer-stats]')].map(hidden);
+   root.remove();
+   return result;
+  });
+  assert.deepEqual(chromeRules, [true, true, true, true, true, true, false, false, false],
+   'Both Assistant layouts hide tab/stats chrome without affecting normal conversations');
   if (tag === 'rc5') {
    const chatTab = page.locator('[data-conversation-tabs] button[role="tab"]').first();
    await chatTab.waitFor({ state: 'attached' });
@@ -280,6 +329,36 @@ if (playwrightPrefix) {
   await page.reload();
   await chat.waitFor();
   await until(bubblesInOrder, 'native transcript retains A then B after reloading');
+  const hiddenThought = chat.locator('[data-step-process][data-chat-group-key], [data-chat-group-part="reasoning"], .lcKema_root');
+  await hiddenThought.first().waitFor({ state: 'attached' });
+  assert.equal(await hiddenThought.filter({ visible: true }).count(), 0);
+  const style = await chat.evaluate(el => {
+   const user = el.querySelector('[data-message-bubble], .Sixlwa_bubble');
+   const assistant = [...el.querySelectorAll('.hWmORq_body')].find(n => n.getClientRects().length);
+   return [user, assistant].map(n => {
+    const c = getComputedStyle(n);
+    return [c.padding, c.borderRadius, c.backgroundColor];
+   });
+  });
+  assert.deepEqual(style[0].slice(0, 2), style[1].slice(0, 2), 'Replies use the same padding and corner radius as user bubbles');
+  assert.notEqual(style[0][2], style[1][2], 'Replies have a different bubble color');
+  const assistantOptions = page.getByRole('button', { name: 'Assistant options', exact: true });
+  const privateMemory = page.getByRole('button', { name: 'Long-term memory', exact: true });
+  assert.equal(await privateMemory.count(), 0, 'Memory is not a standalone header button');
+  await assistantOptions.click();
+  await privateMemory.click();
+  await page.getByText('No saved notes yet.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Back to Assistant options' }).click();
+  await page.getByRole('button', { name: 'Session statistics', exact: true }).click();
+  const stats = page.locator('.pp-dot-stats-list');
+  await stats.getByText(/Cache hit \d+%/).waitFor();
+  assert((await stats.locator('li').allTextContents()).some(row => /tok\/s|steps/.test(row)),
+   'Assistant options include both native activity and usage statistics');
+  await page.keyboard.press('Escape');
+  assert.equal(await assistantOptions.getAttribute('aria-expanded'), 'false');
+  await sideTarget.click();
+  await launcher.waitFor({ state: 'visible' });
+  assert.equal(await assistantOptions.count(), 0, 'Only the Assistant has Assistant options');
   if (tag === 'rc5') {
    await until(() => page.evaluate(id => JSON.parse(localStorage.getItem('dsh.conversation.' + id))?.view === 'chat', dotId),
     'Dot restored and saved the native Chat view');

@@ -25,7 +25,7 @@ A zero-build, zero-third-party-runtime-dependency capability pack for DeepSeek H
 
 ## Install / develop
 
-Use Node.js 24 and `pnpm`. This prerelease targets DSH **0.2.0-rc.2** (SideChat off by default; a loopback-only local opt-in is available) and **0.2.1-rc.5** (native owner authentication supports SideChat). Other DSH builds are not covered by this release. From the repository root, link the bundle into a Web profile and start DSH.
+Use Node.js 24 and `pnpm`. This prerelease targets DSH **0.2.0-rc.2** (SideChat off by default; a loopback-only local opt-in is available) and **0.2.1-rc.5** (native owner authentication supports SideChat). This development branch additionally admits **0.2.2-rc.5 for a fresh DSH_HOME only**. It does not migrate an existing profile. Other DSH builds are not covered. From the repository root, link the bundle into a Web profile and start DSH.
 
 ```sh
 dsh plugin --profile web add "link:$PWD"
@@ -105,19 +105,19 @@ Configure the feature with `features.imagePayloadRecovery` and set `compaction.k
 
 New conversations use **Chat** by default. Choose **Work** before sending a first message to enable a work preset. The dropdown shows three common presets and eight options under **More specialized and swarm modes**. Suggested prompts fill the main composer for you to edit and send. In **Settings → DSH Powerpack**, choose a default mode and set the header context meter to **Warn only**, **Always show**, or **Off**. The header shows read-only status, active swarm or verification work, and context usage when the host reports it.
 
-Open **Assistant** (the persistent Dot session) from the sidebar. It opens the same native session under the current `DSH_HOME`. Its pixel avatar reflects idle, thinking, and a completed reply, and uses a static portrait when reduced motion is enabled. Dot uses the current workspace when first opened from a conversation and its private workspace when opened without one. Open **Long-term memory** in the header to view and edit the saved notes. Dot stores redacted notes, capped at 16 KiB, in `$DSH_HOME/powerpack/dot/memory.md` and retains them if its native session is deleted and recreated. Dot requires the same owner authentication or loopback-only compatibility setting as SideChat.
+Open **Assistant** (the persistent Dot session) from the sidebar. It opens the same native session under the current `DSH_HOME`. Its pixel avatar reflects idle, thinking, and a completed reply, and uses a static portrait when reduced motion is enabled. Dot uses the current workspace when first opened from a conversation and its private workspace when opened without one. Open **Assistant options → Long-term memory** in the header to view and edit the saved notes. **Session statistics** shows usage when the host reports it. Dot stores redacted notes, capped at 16 KiB, in `$DSH_HOME/powerpack/dot/memory.md` and retains them if its native session is deleted and recreated. Dot requires the same owner authentication or loopback-only compatibility setting as SideChat.
 
-Open SideChat from **Settings → DSH Powerpack**, a Powerpack plugin page, the conversation header, or by pressing **Alt+/**. A bottom-right launcher appears when the header is unavailable and the host authorizes SideChat. Choose an active main session and follow its model or choose a separate model from DSH's catalog. Switching models starts a fresh read-only companion and preserves the unsent draft. Use **Stop** to end generation and retain the text received so far. **Insert into composer** appends the latest reply to the main draft for you to send. From pages without a main composer, it copies the reply. Press Enter to send in SideChat, Shift+Enter to add a line, or Escape to dismiss the model menu first, or close the drawer from the input. SideChat runs a separate read-only agent under native `approval: never`. Older hosts without owner principals support SideChat and Dot through **Settings → DSH Powerpack → Allow legacy local SideChat and Dot** (`features.allowLegacyLocalSideChat`). This option requires a single-user loopback listener and preserves real owner checks. Closing disposes the companion. Idle companions expire after 15 minutes. When following the main session, the next question after a main-model change uses a fresh companion. An explicit SideChat model stays on its chosen route.
+Open SideChat from the circular left arrow on the right edge of an active main conversation, or press **Alt+/**. On layouts without the side mount point, the arrow stays in the conversation header. If the feature is unavailable, the arrow shows why without changing permissions. Choose an active main session and follow its model or choose a separate model from DSH's catalog. Switching models starts a fresh read-only companion and preserves the unsent draft. Use **Stop** to end generation and retain the text received so far. **Insert into composer** appends the latest reply to the main draft for you to send. From pages without a main composer, it copies the reply. Press Enter to send in SideChat, Shift+Enter to add a line, or Escape to dismiss the model menu first, or close the drawer from the input. SideChat runs a separate read-only agent under native `approval: never`. Older hosts without owner principals support SideChat and Dot through **Settings → DSH Powerpack → Allow legacy local SideChat and Dot** (`features.allowLegacyLocalSideChat`). This option requires a single-user loopback listener and preserves real owner checks. Closing disposes the companion. Idle companions expire after 15 minutes. When following the main session, the next question after a main-model change uses a fresh companion. An explicit SideChat model stays on its chosen route.
 
 The Settings section, bundle page, row configuration, and official DSH Powerpack page share one settings form. Each keeps the core controls visible and groups compression, features, guardrails and swarm quotas under Advanced settings. The audit card filters policy, image recovery and native permission events by category. On the Settings, bundle and row surfaces, these diagnostics are collapsed by default. Native restrictions are refreshed at safe request boundaries for already-mounted tools. Enabling a plugin that was omitted at initial composition requires a new session or supported native recompose. Memory/project instructions are composition-time filters; permission switches do not intentionally rewrite static Powerpack contract text.
 
 ## 中文说明
 
-本预发布版支持 DSH 0.2.0-rc.2 和 0.2.1-rc.5、Node.js 24，提供 13 档预设、200K 上下文水位、分级护栏、蜂群任务板和只读 SideChat。大多数预设默认使用 PTC。Chat、严格自审核编码、签发写租约的主控及编码子代理使用原生工具呈现。运行时依赖宿主文件系统和沙箱，无第三方依赖。
+本预发布版支持 DSH 0.2.0-rc.2 和 0.2.1-rc.5、Node.js 24。此开发分支额外允许用全新的 DSH_HOME 试用 0.2.2-rc.5，不支持直接迁移旧配置。插件提供 13 档预设、200K 上下文水位、分级护栏、蜂群任务板和只读 SideChat。大多数预设默认使用 PTC。Chat、严格自审核编码、签发写租约的主控及编码子代理使用原生工具呈现。运行时依赖宿主文件系统和沙箱，无第三方依赖。
 
 - 安装前确认 `dsh` 与 `pnpm` 在 PATH 中。进入仓库根目录后执行上方两条命令，在 Web 的插件页确认 Powerpack 已加载，再在新会话选择预设。左下角「设置」里的 DSH Powerpack 与插件页共用同一份配置。
 - 新会话默认进入只读 Chat。首条消息前可切到工作模式，展开三档常用和八档专项预设。点击推荐问题会填入主输入框，编辑后可手动发送。设置页可调整默认模式和顶栏水位显示方式。
-- 侧栏「助手」入口打开同一条持续会话。头像会随待机、思考、回复完成变化；开启减少动态效果后使用静态头像。首次从对话内打开时使用当前工作区，从无工作区的侧栏打开时使用私有工作区。可在顶栏查看和编辑脱敏后的长期记忆，最多 16 KiB。删除 Dot 会话后，再打开会保留已有记忆。
+- 侧栏「助手」入口打开同一条持续会话。头像会随待机、思考、回复完成变化；开启减少动态效果后使用静态头像。首次从对话内打开时使用当前工作区，从无工作区的侧栏打开时使用私有工作区。可在顶栏「助手选项 → 长期记忆」查看和编辑脱敏后的长期记忆，最多 16 KiB。删除 Dot 会话后，再打开会保留已有记忆。
 - 默认优先 `billion-context`：150K 预警、164K 自动检查点，原生兜底需明确开启。工具缺失时面板显示，不能把未知遥测当成真实数值。
 - 蜂群先登记 DAG，再签发互斥写范围。派发时用 `assign` 返回的 `spawnPrefix` 绑定任务。独立核验员可通过 `swarm_board.verify` 在宿主只读沙箱中执行检查，再单独提交报告。核验报告在正常退出后确认，重叠修改会使其失效。日志恢复后的租约默认隔离，只有宿主确认终止后才可安全回收。
 - `/pp-handoff` 和 `/pp-resume` 跨会话交接，`session_recall` 按需查看；检查点仅提取限量、脱敏的事实与显式决策，不写入静态提示词，也不保存完整对话。
@@ -139,3 +139,30 @@ Dot separates conversational turn completion from engineering task finalization.
 R6 checks that a SideChat handoff and the existing Dot belong to the same native workspace. A mismatch leaves both drafts untouched. Successful handoffs append to the Dot draft without sending it. Internal companions are hidden from ordinary conversation views; host diagnostics still retain the tagged observation. SideChat is offered only on eligible sessions, and next-turn and next-step receipts are distinct.
 
 **Validation:** `npm test` passes on the source checkout. The packed artifact was exercised on Linux DSH 0.2.0-rc.2 and 0.2.1-rc.5 with a local scripted model. DSH rc.5 Web also verified cross-workspace refusal, same-workspace draft insertion, ordinary list visibility, queue/withdraw, and Stop. No Windows desktop or real provider API was tested. Native rich draft restoration and a strict fence on all native submission entry points are not implemented.
+
+### DSH 0.2.2-rc.5 fresh-profile preview
+
+Use a new, disposable `DSH_HOME` on this branch. Do not point DSH 0.2.2-rc.5
+at an existing PowerPack Assistant store to try the preview. Some old Assistant
+logs begin with a synthetic turn zero, which the newer reader rejects. The
+compatibility path fails closed; it does not rewrite the old log, binding, or
+memory. This branch does not implement migration and does not admit the 0.2.3
+alpha.
+
+Linux Web fixtures cover cold reopening of a newly created Assistant, SideChat,
+and Assistant sends with delayed admission, exact read-only receipt lookup, no
+automatic replay, one occurrence per send, and stable visual order through
+reload. The preset integration covers permission switching, model-switch image
+recovery, delegation and independent verification with scripted providers.
+The real Billion-context 0.1.218 engine folded synthetic history; the next
+loopback model request received the summary and recent context with the folded
+material reduced. Live provider routing, automatic model selection of what to
+compress, and Windows desktop are not certified by these tests.
+
+Run the isolated checks with installed npm packages:
+
+```sh
+node test/integration/dsh-version-upgrade.mjs /path/to/dsh-rc2 /path/to/dsh-022-rc5 /path/to/bundle
+node test/integration/dsh-version-upgrade.mjs /path/to/dsh-022-rc5 /path/to/dsh-022-rc5 /path/to/bundle
+node test/integration/billion-engine.mjs /path/to/dsh-022-rc5 /path/to/billion-context/package /path/to/bundle
+```

@@ -126,18 +126,20 @@ export function renderPreset(d,index){
               childBoard: ${Boolean(d.childBoard)}${d.dotMemory?'\n              dotMemory: true':''}`);
   const transportHint=d.native
     ? '使用原生工具读取文件、图片或联网资料，只返回相关证据和结论。'
-    : ['self-audit','dot'].includes(d.id)
+    : d.id==='self-audit'
     ? '使用原生文件与验证工具，只返回路径、行号、状态和结论。'
     : d.board
       ? '主控在只读 PTC 阶段可用 run_code 批量读取；进入写任务或作为受委派代理时使用原生工具，只返回路径、行号、状态和结论。'
       : '多文件读取、结构化筛选、并行独立调用优先在单次 run_code 内完成，只返回路径、行号、状态和结论。';
-  let section=d.brief?'先读后改。保持改动最小。直接交付结论。':`你是使用 {{model}} 的${d.readonly?'只读':'工程'}代理。${transportHint}按需读取专项 Skill。`;
+  let section=d.dotMemory
+    ? '你是用户的聊天助手，当前使用 {{model}}。默认先聊天，不把每句话都变成任务。问答、讨论、规划、记忆直接处理；需要核对事实时按需用原生工具，只查必要信息。先给结论，简单问题通常 1–3 句；有重要风险、关键证据或用户要细节时再展开。讨论或请你看看，不等于授权修改工作区。只有在用户确实委托交付工程改动，或任务需要耗时调研、多文件实现、测试或后台续跑时，才按下面的工作流程处理。'
+    : d.brief?'先读后改。保持改动最小。直接交付结论。':`你是使用 {{model}} 的${d.readonly?'只读':'工程'}代理。${transportHint}按需读取专项 Skill。`;
   const writeSwarm=d.board&&d.roles?.includes('coder');
   if(writeSwarm)section+=' 考虑委派写任务时，先读取 swarm-orchestration，再决定是否拆分。';
   if(d.board)section+=' 仅主控在 swarm_board 登记 DAG、分配任务和派发；assign 后将 spawnPrefix 放入 description 或 prompt 首个非空行。子代理只执行已分配的任务。';
   if(d.audit)section+=' 修改后运行验证。失败或缺少必要证据时，不得宣称验收通过。交付代码改动前读取 self-audit-gate，逐项记录证据和未验证项。派 verifier 时，要求先读验收条件和实际改动，再看实现者自述。';
   if(d.id==='self-audit')section+=' 独立 verifier 可用 swarm_board 的 verify 动作只读运行验证，须通过 swarm_board.report 对 parent-verification 提交 passed 或 changes_requested；交付前等待核验结束。';
-  if(d.dotMemory)section+=' 讨论、规划、记忆及短问答直接回复，不擅自修改工作区。耗时调研、多文件实现和测试由 Dot 自主登记 swarm_board 后按角色派发 continuable 后台子代理，使用宿主已确认的后台执行能力，不在主回合同步等待全部工单。仅当宿主确认受理时报告已派发；不支持后台化时明确说明限制。用户补充或改口时核对实际工单，用 send_message 或 subagent_ops 协调或中止；已投递不等于已读。主对话仅回传需用户决定的问题、结论、异常，不复述原始日志；不得把已完成的外部操作描述为已撤销。 工单必须以 swarm_board 状态、独立验证证据和显式 finalize 为工程验收依据；尚未完成时仅简短报告阶段状态并结束当前聊天回合，不调用 wait 或同步运行测试。老宿主（rc.2）派发子代理时显式传入 run_in_background: true，新宿主（rc.5）由原生 managed activation 负责派发与结论回传。 派单时明确要求子代理只在需决策、交付或异常时 send_message 回父级，首行分别使用 [question]、[result] 或 [exception]，正文不超过 1800 字符，普通进度和工具日志保留在工单内；最终收尾只给结论、证据路径和未验证事项。根据原生投递身份与工单 inputReceipts 区分受理与进入模型上下文，不承诺模型已读。';
+  if(d.dotMemory)section+=' 进入工程流程后，只在确实需要委派或后台执行时由 Dot 登记 swarm_board 后按角色派发 continuable 后台子代理，使用宿主已确认的后台执行能力，不在主回合同步等待全部工单。仅当宿主确认受理时报告已派发；不支持后台化时明确说明限制。用户补充或改口时核对实际工单，用 send_message 或 subagent_ops 协调或中止；已投递不等于已读。主对话仅回传需用户决定的问题、结论、异常，不复述原始日志；不得把已完成的外部操作描述为已撤销。 工单必须以 swarm_board 状态、独立验证证据和显式 finalize 为工程验收依据；尚未完成时仅简短报告阶段状态并结束当前聊天回合，不调用 wait 或同步运行测试。老宿主（rc.2）派发子代理时显式传入 run_in_background: true，新宿主（rc.5）由原生 managed activation 负责派发与结论回传。 派单时明确要求子代理只在需决策、交付或异常时 send_message 回父级，首行分别使用 [question]、[result] 或 [exception]，正文不超过 1800 字符，普通进度和工具日志保留在工单内；最终收尾只给结论、证据路径和未验证事项。根据原生投递身份与工单 inputReceipts 区分受理与进入模型上下文，不承诺模型已读。';
   if(d.batch)section+=' 不向用户提问；连续三轮受阻则标记 blocked。';
   if(writeSwarm)section+=` 编码子代理${d.audit?'和 verifier ':''}可用 swarm_board 的 verify 动作在宿主只读沙箱内运行测试。`;
   if(d.readonly)section+=' 仅只读操作，拒绝提权。';

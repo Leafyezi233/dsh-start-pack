@@ -9,6 +9,11 @@ export async function verifyImagePayloadRecovery(root, fromHost, cwd) {
   const inputs = [];
   const turns = ['Use five fixture images.', 'Continue with the same route.', 'Continue with the reduced route.'];
   class Fixture extends LlmAdapter {
+    // Modern native compaction checks the target route's advertised capacity
+    // before permitting a model switch, even with this tiny scripted history.
+    async resolveModel(provider, id) {
+      return { provider, id, name: id, context: { contextWindow: 256000 } };
+    }
     async *stream({ model, messages }) {
       const blocks = messages.flatMap(({ content }) => content);
       const images = blocks.filter(block => block.type === 'image' && !block.offloaded);

@@ -244,6 +244,11 @@ test('all thirteen patches use host services and keep compaction and delegation 
     }
     if (preset === 'pp-dot') {
       assert.equal(plugins.get('powerpack-runtime-tools').config.dotMemory, true);
+      assert.match(kit.section, /^你是用户的聊天助手/);
+      assert.match(kit.section, /讨论或请你看看，不等于授权修改工作区/);
+      assert.match(kit.section, /才按下面的工作流程处理/);
+      assert.match(kit.section, /独立验证证据和显式 finalize/);
+      assert.doesNotMatch(kit.section, /^你是使用.+工程代理/);
       assert.deepEqual(definition.roles, ['scout', 'coder', 'verifier']);
       assert.ok(definition.board && definition.audit);
     }
