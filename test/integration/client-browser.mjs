@@ -333,7 +333,9 @@ try {
   for (const name of ["swarm_board", "dot_memory", "subagent_scout", "subagent_coder", "subagent_verifier"])
     assert.ok(dotTools.has(name), `Dot is missing ${name}`);
   const memory = page.getByRole("button", { name: /Long-term memory|长期记忆/ });
+  const assistantOptions = page.getByRole("button", { name: /Assistant options|助手选项/ });
   const memoryPopover = page.locator(".pp-dot-memory .pp-mode-popover");
+  await assistantOptions.click();
   await memory.click();
   await page.getByText(/No saved notes yet|暂无已保存的记忆/).waitFor();
   await memoryPopover.getByRole("button", { name: "Edit", exact: true }).click();
@@ -347,9 +349,10 @@ try {
   await memoryPopover.getByRole("status").getByText(/Saved/).waitFor();
   await memoryPopover.locator("strong").getByText("Fixture memory").waitFor();
   assert.doesNotMatch(await memoryPopover.innerText(), /local-pretend-secret/);
-  await memory.press("Escape");
+  await assistantOptions.press("Escape");
   await memoryPopover.waitFor({ state: "hidden" });
-  assert.equal(await memory.evaluate(button => button === document.activeElement), true);
+  assert.equal(await assistantOptions.evaluate(button => button === document.activeElement), true);
+  await assistantOptions.click();
   await memory.click();
   await memoryPopover.getByText("Fixture memory", { exact: true }).waitFor();
   await memoryPopover.getByRole("button", { name: "Edit", exact: true }).click();
@@ -366,11 +369,11 @@ try {
   await memoryPopover.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: /^New session$/i }).first().click();
   await dock.waitFor({ state: 'attached' });
-  await memory.waitFor({ state: "hidden" });
+  await assistantOptions.waitFor({ state: "hidden" });
   opened = dotOpen();
   await dotButton.click();
   assert.equal((await (await opened).json()).result.value.dotSessionId, firstDot);
-  await memory.waitFor();
+  await assistantOptions.waitFor();
   assert.equal(await page.locator(`[data-row-key="session:${firstDot}"]:visible`).count(), 0);
   const dotInput = page.getByRole("textbox").last();
   await dotInput.fill("Hello Dot fixture");
@@ -504,7 +507,7 @@ try {
   opened = dotOpen();
   await dotButton.click();
   assert.equal((await (await opened).json()).result.value.dotSessionId, firstDot);
-  await memory.waitFor();
+  await assistantOptions.waitFor();
   await clickThroughOnboarding(plugins);
   const bundleCard = page.locator('[data-plugin-package="@local/dsh-powerpack"]');
   const bundlePanel = page.locator('[data-plugin-detail="@local/dsh-powerpack"]');

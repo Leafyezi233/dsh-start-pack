@@ -314,6 +314,27 @@ if (playwrightPrefix) {
   await page.reload();
   await chat.waitFor();
   await until(bubblesInOrder, 'native transcript retains A then B after reloading');
+  const assistantOptions = page.getByRole('button', { name: 'Assistant options', exact: true });
+  const privateMemory = page.getByRole('button', { name: 'Long-term memory', exact: true });
+  assert.equal(await privateMemory.count(), 0, 'Memory is not a standalone header button');
+  await assistantOptions.click();
+  await privateMemory.click();
+  await page.getByText('No saved notes yet.', { exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Back to Assistant options' }).click();
+  await chat.evaluate(node => {
+   const stats = node.ownerDocument.createElement('div');
+   stats.dataset.composerStats = '';
+   stats.innerHTML = '<span>12.3K tok</span><span>Cache hit 42%</span>';
+   node.prepend(stats);
+  });
+  await page.getByRole('button', { name: 'Session statistics', exact: true }).click();
+  await page.locator('.pp-dot-stats-list').getByText('12.3K tok', { exact: true }).waitFor();
+  await page.locator('.pp-dot-stats-list').getByText('Cache hit 42%', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await assistantOptions.getAttribute('aria-expanded'), 'false');
+  await sideTarget.click();
+  await launcher.waitFor({ state: 'visible' });
+  assert.equal(await assistantOptions.count(), 0, 'Only the Assistant has Assistant options');
   if (tag === 'rc5') {
    await until(() => page.evaluate(id => JSON.parse(localStorage.getItem('dsh.conversation.' + id))?.view === 'chat', dotId),
     'Dot restored and saved the native Chat view');
