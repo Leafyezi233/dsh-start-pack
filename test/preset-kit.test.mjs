@@ -258,13 +258,13 @@ test('all thirteen patches use host services and keep compaction and delegation 
       const delegation = plugins.get('delegation').config;
       const listRow = delegation.find(({ id }) => id === 'tool-subagent-list-agents');
       const exploreRow = delegation.find(({ id }) => id === 'tool-subagent-explore');
-      const resolveExpression = (expression, { splitControl, independentPreset }) => JSON.parse(JSON.stringify(runInNewContext(expression, {
+      const resolveExpression = (expression, { splitControl, independentPreset, backgroundMode = !independentPreset }) => JSON.parse(JSON.stringify(runInNewContext(expression, {
         baseUrl: 'file:///profile/package.json',
         ctx: { get: () => ({ installAnchor: 'file:///native/package.json' }) },
         process: { getBuiltinModule: () => ({ createRequire: () => Object.assign(
           (name) => {
             assert.equal(name, '@deepseek-ai/dsh-tool-subagent');
-            return { Config: { dict: independentPreset ? { agentPreset: {} } : {} } };
+            return { Config: { dict: { ...(independentPreset ? { agentPreset: {} } : {}), ...(backgroundMode ? { backgroundMode: {} } : {}) } } };
           },
           { resolve: (name) => {
             assert.equal(name, '@deepseek-ai/dsh-tool-subagent-control/list-agents');
@@ -291,8 +291,12 @@ test('all thirteen patches use host services and keep compaction and delegation 
         assert.deepEqual(verifier.toolFilter.allow, ['read', 'glob', 'grep', 'skill', 'send_message']);
       }
       if (preset === 'pp-delegate') {
-        assert.equal(delegation.find(({ id }) => id === 'tool-subagent-worker').config.provider, 'spawn');
-        assert.equal(delegation.find(({ id }) => id === 'tool-subagent-fork').config.provider, 'fork');
+        for (const [role,provider] of [['worker','spawn'],['fork','fork']]) {
+          const row = delegation.find(({id}) => id === 'tool-subagent-' + role);
+          const expected = {provider,toolName:'subagent_' + role};
+          assert.deepEqual(resolveExpression(row.config,{splitControl:true,independentPreset:true,backgroundMode:false}),expected);
+          assert.deepEqual(resolveExpression(row.config,{splitControl:false,independentPreset:false,backgroundMode:true}),{...expected,backgroundMode:'continuable'});
+        }
       }
     }
   }

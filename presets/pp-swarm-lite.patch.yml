@@ -105,10 +105,15 @@
                   })()
               - id: tool-subagent-coder
                 name: '@deepseek-ai/dsh-tool-subagent'
-                config:
-                  provider: spawn
-                  toolName: subagent_coder
-                  backgroundMode: continuable
+                config: !!js >-
+                  (() => {
+                    const requireHost = process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext')?.installAnchor ?? baseUrl);
+                    const { Config } = requireHost('@deepseek-ai/dsh-tool-subagent');
+                    const config = { provider: 'spawn', toolName: 'subagent_coder' };
+                    return Config?.dict && Object.hasOwn(Config.dict, 'backgroundMode')
+                      ? { ...config, backgroundMode: 'continuable' }
+                      : config;
+                  })()
           - id: tool-ask-user
             name: '@deepseek-ai/dsh-tool-ask-user'
           - id: tool-todo

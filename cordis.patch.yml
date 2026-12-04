@@ -3,6 +3,7 @@
       name: '@local/dsh-powerpack'
       config:
         defaultNewSessionMode: chat
+        headerWatermarkHud: warn-only
         pinExploreSubagentReadonly: true
         auditRingSize: 200
         compaction:

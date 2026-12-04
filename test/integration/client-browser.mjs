@@ -25,6 +25,7 @@ let token;
 let main;
 let other;
 let answerGate;
+let finishGate;
 let observedPrompt;
 let observedModel;
 let unregister;
@@ -95,6 +96,7 @@ try {
         await answerGate?.promise;
         yield { type: "block-start", index: 0, blockType: "text" };
         yield { type: "text-delta", index: 0, text: answer };
+        await finishGate?.promise;
         yield { type: "block-end", index: 0, block: { type: "text", text: answer } };
         yield { type: "finish", reason: { kind: "stop" } };
       }
@@ -197,7 +199,13 @@ try {
   const launcherName = /^(SideChat|伴生聊天)$/i;
   const ringName = /Retained audit events|保留的审计事件数/;
   const saveFeedback = /✓ Saved|✓ 已保存/;
+  async function openAdvanced(surface) {
+    const advanced = surface.locator(".pp-settings > details.pp-disclosure").first();
+    await advanced.waitFor();
+    if (!(await advanced.evaluate(node => node.open))) await advanced.locator("summary").click();
+  }
   async function saveRing(surface, value) {
+    await openAdvanced(surface);
     const field = surface.getByRole("spinbutton", { name: ringName });
     await field.fill(value);
     await field.press("Enter");
@@ -206,8 +214,12 @@ try {
   await openSettings();
   await settings.getByRole("button", { name: "DSH Powerpack", exact: true }).click();
   const defaultMode = settings.getByRole("combobox", { name: /New session default|新会话默认模式/ });
+  const hudSetting = settings.getByRole("combobox", { name: /Header context meter|顶栏上下文水位/ });
+  assert.equal(await hudSetting.inputValue(), "warn-only");
   assert.equal(await defaultMode.inputValue(), "chat");
   assert.deepEqual(await defaultMode.locator("option").evaluateAll(rows => rows.map(row => row.value)), ["chat", "work", "remember"]);
+  assert.equal(await settings.getByRole("spinbutton", { name: ringName }).isVisible(), false);
+  await openAdvanced(settings);
   assert.equal(await settings.getByRole("spinbutton", { name: ringName }).inputValue(), "200");
   await saveRing(settings, "27");
   const imageProtection = settings.getByRole("checkbox", { name: /Image 413 protection|图片 413 自动保护/ });
@@ -235,7 +247,7 @@ try {
 
   // A real host blank session exposes Chat and the curated Work choices.
   const dock = page.locator(".pp-mode-dock");
-  await dock.waitFor();
+  await dock.waitFor({ state: 'attached' });
   const chat = dock.getByRole("button", { name: /Chat/ });
   const modeError = dock.getByRole("alert").filter({ hasText: /Could not switch mode/ });
   await modeError.waitFor();
@@ -253,13 +265,14 @@ try {
   await page.waitForFunction(() => document.querySelector('.pp-mode-dock button[aria-pressed="true"]')?.textContent.includes('Chat'));
   const modelTrigger = composer.locator('button[aria-haspopup="menu"][class$="_trigger"]:visible');
   await modelTrigger.waitFor();
-  assert.equal(await modelTrigger.evaluate(button => getComputedStyle(button).borderTopLeftRadius), "999px");
+  assert.equal(await modelTrigger.evaluate(button => getComputedStyle(button).borderTopWidth), "0px");
   await modelTrigger.click();
   const modelMenu = page.locator('[id$="-menu"][class$="_menu"]:visible');
   await modelMenu.waitFor();
   assert.equal(await modelMenu.evaluate(menu => getComputedStyle(menu).borderTopLeftRadius), "12px");
   await page.keyboard.press("Escape");
   await modelMenu.waitFor({ state: "hidden" });
+  await dock.getByRole("button", { name: "Work", exact: true }).click();
   const workMenu = dock.getByRole("button", { name: /Choose work preset|选择工作预设/ });
   await workMenu.click();
   const popover = dock.locator(".pp-mode-popover");
@@ -289,11 +302,24 @@ try {
   assert.equal(await popover.getByRole("button").filter({ hasText: "pp-review" }).getAttribute("aria-pressed"), "true");
   await chat.click();
   await page.waitForFunction(() => document.querySelector('.pp-mode-dock button[aria-pressed="true"]')?.textContent.includes('Chat'));
+  await dock.getByRole("button", { name: "Work", exact: true }).click();
+  await workMenu.click();
+  assert.equal(await popover.getByRole("button").filter({ hasText: "pp-review" }).getAttribute("aria-pressed"), "true");
+  await chat.click();
+  await page.waitForFunction(() => document.querySelector('.pp-mode-dock button[aria-pressed="true"]')?.textContent.includes('Chat'));
 
-  await dock.getByRole("button", { name: "Help me understand this error file" }).click();
+  const suggestion = "Map the project directories and entry points";
+  assert.equal(await page.locator(".pp-session-hud").count(), 0);
+  await dock.getByRole("button", { name: "Map the project", exact: true }).click();
+  assert.equal(await composerInput.evaluate(element => element.value ?? element.innerText), suggestion);
+  assert.equal(await composerInput.evaluate(element => element === document.activeElement &&
+    (element.selectionEnd === undefined ? element.contains(getSelection().focusNode) : element.selectionEnd === element.value.length)), true);
+  assert.equal(observedPrompt, undefined, "Suggestion should not send a model request");
+  await composerInput.press("Enter");
   await page.locator("p").getByText(reply, { exact: true }).waitFor();
-  assert.match(observedPrompt, /Help me understand this error file/);
-  const dotButton = page.getByRole("button", { name: /Dot Chief Assistant/ });
+  assert.ok(observedPrompt.includes(suggestion));
+  await page.locator(".pp-hud-readonly").getByText("Read-only").waitFor();
+  const dotButton = page.getByRole("button", { name: /^Assistant$/ });
   const dotOpen = () => page.waitForResponse(response => isDotOpen(response.request()));
   await dotButton.click();
   await page.getByRole("alert").filter({ hasText: /Dot needs an authenticated owner/ }).waitFor();
@@ -310,17 +336,39 @@ try {
   const memoryPopover = page.locator(".pp-dot-memory .pp-mode-popover");
   await memory.click();
   await page.getByText(/No saved notes yet|暂无已保存的记忆/).waitFor();
+  await memoryPopover.getByRole("button", { name: "Edit", exact: true }).click();
+  const notes = memoryPopover.getByRole("textbox");
+  await notes.fill("- **Fixture memory**\n- redacted value token=local-pretend-secret");
+  await notes.press("Escape");
+  await memoryPopover.getByText(/Unsaved draft retained/).waitFor();
+  await memoryPopover.getByRole("button", { name: "Edit", exact: true }).click();
+  assert.match(await notes.inputValue(), /Fixture memory/);
+  await notes.press("Control+Enter");
+  await memoryPopover.getByRole("status").getByText(/Saved/).waitFor();
+  await memoryPopover.locator("strong").getByText("Fixture memory").waitFor();
+  assert.doesNotMatch(await memoryPopover.innerText(), /local-pretend-secret/);
   await memory.press("Escape");
   await memoryPopover.waitFor({ state: "hidden" });
   assert.equal(await memory.evaluate(button => button === document.activeElement), true);
   await memory.click();
+  await memoryPopover.getByText("Fixture memory", { exact: true }).waitFor();
+  await memoryPopover.getByRole("button", { name: "Edit", exact: true }).click();
+  const clearMemory = memoryPopover.getByRole("button", { name: "Clear", exact: true });
+  await clearMemory.click();
+  await memoryPopover.getByText("Clear saved memory?", { exact: true }).waitFor();
+  assert.match(await readFile(join(process.env.DSH_HOME, "powerpack", "dot", "memory.md"), "utf8"), /Fixture memory/);
+  await memoryPopover.getByRole("button", { name: "Cancel", exact: true }).click();
+  await clearMemory.click();
+  await memoryPopover.getByRole("button", { name: "Clear saved memory", exact: true }).click();
+  await memoryPopover.getByText(/No saved notes yet/).waitFor();
+  assert.equal(await readFile(join(process.env.DSH_HOME, "powerpack", "dot", "memory.md"), "utf8"), "");
   await page.getByRole("textbox").last().click();
   await memoryPopover.waitFor({ state: "hidden" });
   await page.getByRole("button", { name: /^New session$/i }).first().click();
-  await dock.waitFor();
+  await dock.waitFor({ state: 'attached' });
   await memory.waitFor({ state: "hidden" });
   opened = dotOpen();
-  await dock.getByRole("button", { name: /Continue planning with Dot/ }).click();
+  await dotButton.click();
   assert.equal((await (await opened).json()).result.value.dotSessionId, firstDot);
   await memory.waitFor();
   assert.equal(await page.locator(`[data-row-key="session:${firstDot}"]:visible`).count(), 0);
@@ -330,6 +378,128 @@ try {
   await page.getByText("Hello Dot fixture", { exact: true }).waitFor();
   await page.locator("p").getByText(reply, { exact: true }).waitFor();
   assert.match(observedPrompt, /Hello Dot fixture/);
+  const runtime = root.get("ppRuntime");
+  const meter = page.locator('[data-powerpack-hud="watermark"]');
+  const swarmHud = page.locator('[data-powerpack-hud="swarm"]');
+  const hudPanel = page.locator(".pp-hud-panel");
+  const nextStatus = () => page.waitForResponse(response => methodOf(response.request()) === "powerpack/status");
+  const tokenMeter = dotAgent.ctx.get("tokenMeter");
+  const nativePressure = tokenMeter.contextPressure?.bind(tokenMeter) ??
+    (session => dotAgent.ctx.get("sessionProjections")?.stateOf(session, "contextPressure"));
+  let dotTokens = 136000;
+  tokenMeter.contextPressure = session => session.id === firstDot ? { pressureTokens: dotTokens } : nativePressure(session);
+  await nextStatus();
+  assert.equal(await meter.count(), 0);
+  assert.equal(await swarmHud.count(), 0);
+  const changePowerpack = (path, value) => root.get("settings").mutate("powerpack", [{ op: "set", path, value }]);
+  async function setHud(value) {
+    await openSettings();
+    await settings.getByRole("button", { name: "DSH Powerpack", exact: true }).click();
+    const updated = page.waitForResponse(async response => {
+      if (methodOf(response.request()) !== "powerpack/status") return false;
+      return (await response.json()).result?.value?.headerWatermarkHud === value;
+    });
+    await hudSetting.selectOption(value);
+    await updated;
+    await settings.getByRole("button", { name: /^(Close|关闭)$/ }).click();
+    await settings.waitFor({ state: "hidden" });
+  }
+  const legacyPath = ["features", "allowLegacyLocalSideChat"];
+  if (legacy) {
+    const limitedStatus = page.waitForResponse(async response => {
+      if (methodOf(response.request()) !== "powerpack/status") return false;
+      const { value } = (await response.json()).result ?? {};
+      return value?.sideChatAuth?.legacyOptIn === false && value?.hudSession?.id === firstDot;
+    });
+    await changePowerpack(legacyPath, false);
+    const { value } = (await (await limitedStatus).json()).result;
+    assert.equal(value.sessions, undefined);
+    assert.equal(value.capabilities.sideChat, false);
+  }
+  await setHud("always");
+  await meter.getByText("68.0%").waitFor();
+  await setHud("off");
+  await meter.waitFor({ state: "hidden" });
+  dotTokens = 156000;
+  runtime.audit.record(otherId, "image_offload_recovery", undefined, undefined, { offloaded: 9, kept: 0 });
+  runtime.audit.record(firstDot, "image_offload_switch", undefined, undefined, { offloaded: 2, kept: 1 });
+  await setHud("warn-only");
+  await meter.getByText("78.0%").waitFor();
+  assert.equal(await meter.getAttribute("data-tone"), "warn");
+  await meter.click();
+  await hudPanel.getByText(/Offloaded 2.*Kept 1/).waitFor();
+  assert.doesNotMatch(await hudPanel.innerText(), /Offloaded 9/);
+  await hudPanel.getByRole("button", { name: "Insert /pp-handoff" }).click();
+  assert.equal(await dotInput.evaluate(element => element.value ?? element.innerText), "/pp-handoff");
+  runtime.swarm.plan(firstDot, dotAgent.session.header.cwd, [{ id: "hud-task", role: "coder", writeScopes: ["fixture.js"] }]);
+  const auditPath = ["guardrails", "selfAuditMode"];
+  await changePowerpack(auditPath, "warn");
+  await swarmHud.getByText(/Verification pending/).waitFor();
+  assert.doesNotMatch(await swarmHud.innerText(), /Verification blocked/);
+  const auditOff = page.waitForResponse(async response => methodOf(response.request()) === "powerpack/status" &&
+    (await response.json()).result?.value?.verificationMode === "off");
+  await changePowerpack(auditPath, "off");
+  await auditOff;
+  await swarmHud.getByText("Swarm board", { exact: true }).waitFor();
+  assert.doesNotMatch(await swarmHud.innerText(), /Verification blocked|Verification pending/);
+  await changePowerpack(auditPath, "strict");
+  await swarmHud.click();
+  await hudPanel.getByText("hud-task", { exact: true }).waitFor();
+  await hudPanel.getByText(/fixture\.js/).waitFor();
+  await hudPanel.getByRole("button", { name: "Insert /pp-swarm" }).click();
+  await hudPanel.getByText(/Use an empty composer/).waitFor();
+  assert.equal(await dotInput.evaluate(element => element.value ?? element.innerText), "/pp-handoff");
+  await hudPanel.getByRole("button", { name: "Copy command" }).click();
+  await hudPanel.getByRole("status").getByText("Copied").waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), "/pp-swarm");
+  await dotInput.press("Control+A");
+  await dotInput.press("Backspace");
+  if (!(await hudPanel.isVisible())) await swarmHud.click();
+  await hudPanel.getByRole("button", { name: "Insert /pp-swarm" }).click();
+  assert.equal(await dotInput.evaluate(element => element.value ?? element.innerText), "/pp-swarm");
+  const commandRun = page.waitForResponse(response => methodOf(response.request()) === "commands/execute" &&
+    JSON.stringify(response.request().postDataJSON()).includes("/pp-swarm"));
+  await dotInput.press("Enter");
+  const commandReply = await (await commandRun).json();
+  assert.equal(commandReply.result.ok, true);
+  assert.match(JSON.stringify(commandReply.result.value), /hud-task/);
+  if (legacy) {
+    const enabledAgain = page.waitForResponse(async response => methodOf(response.request()) === "powerpack/status" &&
+      (await response.json()).result?.value?.capabilities?.sideChat === true);
+    await changePowerpack(legacyPath, true);
+    await enabledAgain;
+  }
+  if (!drawerMode) {
+    await page.keyboard.press("Alt+Slash");
+    await drawer.waitFor();
+    await page.keyboard.press("Alt+Slash");
+    await drawer.waitFor({ state: "hidden" });
+    await page.keyboard.insertText("Existing main draft");
+    await page.keyboard.press("Alt+Slash");
+    await drawer.waitFor();
+    await drawer.getByRole("combobox", { name: "Main session", exact: true }).selectOption(firstDot);
+    const sideInput = drawer.getByRole("textbox");
+    const beforeStop = dotAgent.session.ownEvents().length;
+    finishGate = Promise.withResolvers();
+    await sideInput.fill("Pause a streaming reply");
+    await sideInput.press("Enter");
+    await drawer.getByRole("log").getByText(reply).waitFor();
+    await sideInput.fill("Next draft stays here");
+    const stopRpc = page.waitForResponse(response => methodOf(response.request()) === "powerpack/sidechatClose");
+    await drawer.getByRole("button", { name: "Stop", exact: true }).click();
+    finishGate.resolve();
+    finishGate = undefined;
+    assert.ok((await stopRpc).ok());
+    await drawer.getByText("(Stopped)", { exact: true }).waitFor();
+    assert.equal(await sideInput.inputValue(), "Next draft stays here");
+    await drawer.getByRole("button", { name: "Insert into composer" }).click();
+    await drawer.waitFor({ state: "hidden" });
+    assert.match(await dotInput.evaluate(element => element.value ?? element.innerText), /^Existing main draft\nBrowser fixture verified/);
+    assert.ok(await dotInput.evaluate(element => document.activeElement === element));
+    assert.equal(dotAgent.session.ownEvents().length, beforeStop, "Draft insertion must not send a main message");
+    await dotInput.press("Control+A");
+    await dotInput.press("Backspace");
+  }
   await page.getByRole("button", { name: /^New session$/i }).first().click();
   opened = dotOpen();
   await dotButton.click();
@@ -339,6 +509,7 @@ try {
   const bundleCard = page.locator('[data-plugin-package="@local/dsh-powerpack"]');
   const bundlePanel = page.locator('[data-plugin-detail="@local/dsh-powerpack"]');
   await bundleCard.click();
+  await openAdvanced(bundlePanel);
   await bundlePanel.getByRole("spinbutton", { name: ringName }).waitFor();
   const bundleRing = bundlePanel.getByRole("spinbutton", { name: ringName });
   assert.equal(await bundleRing.inputValue(), "27");
@@ -362,6 +533,7 @@ try {
     throw new Error(error.message + "\nBundle rows: " + JSON.stringify(rows));
   }
   const rowPanel = page.locator('[data-plugin-row-detail="@local/dsh-powerpack#powerpack"]');
+  await openAdvanced(rowPanel);
   await rowPanel.getByRole("spinbutton", { name: ringName }).waitFor();
   assert.equal(await rowPanel.getByRole("spinbutton", { name: ringName }).inputValue(), "30");
   await saveRing(rowPanel, "29");
@@ -440,10 +612,13 @@ try {
     assert.equal(await drawer.locator("example-widget").count(), 0);
     assert.match(observedPrompt, /draft a concise 2-4 line steering instruction|提炼 2-4 行可直接粘贴/);
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-    const copy = drawer.getByRole("button", { name: /Copy as instruction|复制为给主会话/ });
+    const copy = drawer.getByRole("button", { name: /^(Copy|复制)$/ });
     await copy.click();
     await drawer.getByRole("button", { name: /✓ Copied|✓ 已复制/ }).waitFor();
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /independent reply/);
+    await copy.waitFor();
+    await drawer.getByRole("button", { name: "Insert into composer" }).click();
+    await drawer.getByRole("button", { name: /✓ Copied|✓ 已复制/ }).waitFor();
     await copy.waitFor();
     await page.evaluate(() => {
       Object.defineProperty(navigator.clipboard, "writeText", { value: () => Promise.reject(new Error("closed")) });
@@ -457,10 +632,12 @@ try {
     await sideModelSelector.selectOption(explicit);
     await switched;
     assert.equal(await input.inputValue(), "Retain my draft");
+    await drawer.getByText(/Switched to Alternate fixture/).waitFor();
     assert.equal(await drawer.getByRole("log").getByText(reply).count(), 0);
     assert.equal(await page.evaluate(() => localStorage.getItem("powerpack.sidechat.model")), explicit);
     await input.press("Enter");
     await drawer.getByRole("log").getByText(reply).waitFor();
+    await drawer.getByText(/Switched to Alternate fixture/).waitFor({ state: "hidden" });
     assert.equal(observedModel, sideModel);
     await selector.selectOption(otherId);
     assert.equal(await drawer.getByRole("log").getByText(reply).count(), 0);
@@ -493,7 +670,8 @@ try {
     await drawer.waitFor({ state: "hidden" });
   }
 
-  const toggle = panel.getByRole("checkbox").first();
+  await openAdvanced(panel);
+  const toggle = panel.getByRole("checkbox", { name: /Pin legacy explore to read-only|为旧版探索子代理启用只读限制/ });
   const ring = panel.getByRole("spinbutton", { name: /Retained audit events|保留的审计事件数/ });
   assert.equal(await toggle.isChecked(), true);
   assert.equal(await ring.inputValue(), "29");
@@ -502,14 +680,13 @@ try {
 
   const advancedSettings = panel.locator("summary").filter({ hasText: /Advanced settings|高级设置/ });
   const warnRatio = panel.getByRole("spinbutton", { name: /Warning ratio|预警比例/ });
-  assert.equal(await warnRatio.count(), 0);
+  await advancedSettings.click();
+  assert.equal(await warnRatio.isVisible(), false);
   await advancedSettings.click();
   await warnRatio.fill("0.95");
   await warnRatio.press("Enter");
   await panel.getByRole("alert").getByText(/warning ratio must|预警比例必须/).waitFor();
   assert.equal(await warnRatio.inputValue(), "0.75");
-  await advancedSettings.click();
-
   await ring.fill("25");
   await ring.press("Enter");
   await panel.locator('input[type="number"][value="25"]:enabled').waitFor();
@@ -522,12 +699,14 @@ try {
   await card.getByText(/(Install or activate billion-context|请安装或启用 billion-context).*7/).waitFor();
   await clickThroughOnboarding(openPowerpack);
   await panel.getByText(/Legacy explore pin disabled|旧版探索只读限制已关闭/).waitFor();
+  await openAdvanced(panel);
   assert.equal(await toggle.isChecked(), false);
   assert.equal(await ring.inputValue(), "25");
 
   // The native settings flow can verify the gate without starting a model session.
   await openSettings();
   await settings.getByRole("button", { name: "DSH Powerpack", exact: true }).click();
+  await openAdvanced(settings);
   assert.equal(await settings.getByRole("spinbutton", { name: ringName }).inputValue(), "25");
   await settings.getByRole("button", { name: /^(General|通用)$/ }).click();
   const permission = settings.getByRole("button", { name: /^(Workspace Write|工作区内修改)$/ });
@@ -544,7 +723,7 @@ try {
   await permission.waitFor();
   assert.equal(await readFile(profilePatch, "utf-8"), beforeConfirmation);
   assert.deepEqual(browserErrors, []);
-  console.log("Powerpack Web UI passed: new-session modes, prompt and model controls, Dot singleton and memory, shared settings, SideChat, audits and native risk confirmation.");
+  console.log("Powerpack Web UI passed: session modes, draft insertion, context and swarm HUD, Dot memory, SideChat controls, settings, audits and native risk confirmation.");
 } catch (error) {
   const details = error instanceof Error ? error.stack ?? error.message : String(error);
   throw new Error(token ? details.replaceAll(token, "[redacted]") : details);
@@ -552,6 +731,7 @@ try {
   try {
     await browser?.close();
     answerGate?.resolve();
+    finishGate?.resolve();
     await other?.dispose();
     await main?.dispose();
     unregister?.();

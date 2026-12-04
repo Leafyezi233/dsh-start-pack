@@ -67,10 +67,15 @@ function readonlyDelegate(tool,board=false){return `              - id: tool-${t
                   })()`;}
 function writer(tool,provider='spawn'){return `              - id: tool-${tool.replaceAll('_','-')}
                 name: '@deepseek-ai/dsh-tool-subagent'
-                config:
-                  provider: ${provider}
-                  toolName: ${tool}
-                  backgroundMode: continuable`;}
+                config: !!js >-
+                  (() => {
+                    const requireHost = process.getBuiltinModule('node:module').createRequire(ctx.get('profileContext')?.installAnchor ?? baseUrl);
+                    const { Config } = requireHost('@deepseek-ai/dsh-tool-subagent');
+                    const config = { provider: '${provider}', toolName: '${tool}' };
+                    return Config?.dict && Object.hasOwn(Config.dict, 'backgroundMode')
+                      ? { ...config, backgroundMode: 'continuable' }
+                      : config;
+                  })()`;}
 function delegation(roles,board=false){return `          - id: delegation
             name: 'cordis:group'
             group: true
@@ -105,7 +110,7 @@ export const definitions=[
   {id:'swarm-scout',name:'只读侦察蜂群',description:'并行只读侦察和任务板',readonly:true,roles:['scout'],web:true,ops:true,board:true},
   {id:'swarm-lite',name:'双轨轻蜂群',description:'侦察与互斥写范围编码',roles:['scout','coder'],planning:true,goal:true,todo:true,web:true,ask:true,recall:true,ops:true,board:true},
   {id:'swarm-full',name:'工程蜂群',description:'侦察、编码及独立验证',roles:['scout','coder','verifier','fork'],planning:true,goal:true,todo:true,web:true,ask:true,recall:true,ops:true,board:true,audit:true},
-  {id:'dot',name:'✦ Dot 首席助手',description:'持续对话、规划和工程编排',roles:['scout','coder','verifier'],planning:true,goal:true,todo:true,web:true,ask:true,recall:true,ops:true,board:true,audit:true,dotMemory:true},
+  {id:'dot',name:'助手',description:'持续对话、规划和工程编排',roles:['scout','coder','verifier'],planning:true,todo:true,web:true,ask:true,recall:true,ops:true,board:true,audit:true,dotMemory:true},
   {id:'swarm-auto',name:'无人值守工程蜂群',description:'无人值守的 Goal 与验证闭环',roles:['scout','coder','verifier','fork'],goal:true,todo:true,web:true,batch:true,recall:true,ops:true,board:true,audit:true},
 ];
 const orders={chat:10,build:20,review:30,'swarm-full':40,dot:50,architect:110,'self-audit':120,'swarm-scout':130,'swarm-lite':140,'swarm-auto':150,brief:160,batch:170,delegate:180};
@@ -132,7 +137,7 @@ export function renderPreset(d,index){
   if(d.board)section+=' 仅主控在 swarm_board 登记 DAG、分配任务和派发；assign 后将 spawnPrefix 放入 description 或 prompt 首个非空行。子代理只执行已分配的任务。';
   if(d.audit)section+=' 修改后运行验证。失败或缺少必要证据时，不得宣称验收通过。交付代码改动前读取 self-audit-gate，逐项记录证据和未验证项。派 verifier 时，要求先读验收条件和实际改动，再看实现者自述。';
   if(d.id==='self-audit')section+=' 独立 verifier 可用 swarm_board 的 verify 动作只读运行验证，须通过 swarm_board.report 对 parent-verification 提交 passed 或 changes_requested；交付前等待核验结束。';
-  if(d.dotMemory)section+=' 讨论、规划和评估时不得擅自修改工作区或执行破坏性命令。确需委派时，按任务需要安排侦察、实现与核验。主对话简洁报告进展与结论。';
+  if(d.dotMemory)section+=' 讨论、规划、记忆及短问答直接回复，不擅自修改工作区。耗时调研、多文件实现和测试由 Dot 自主登记 swarm_board 后按角色派发 continuable 后台子代理，使用宿主已确认的后台执行能力，不在主回合同步等待全部工单。仅当宿主确认受理时报告已派发；不支持后台化时明确说明限制。用户补充或改口时核对实际工单，用 send_message 或 subagent_ops 协调或中止；已投递不等于已读。主对话仅回传需用户决定的问题、结论、异常，不复述原始日志；不得把已完成的外部操作描述为已撤销。 工单必须以 swarm_board 状态、独立验证证据和显式 finalize 为工程验收依据；尚未完成时仅简短报告阶段状态并结束当前聊天回合，不调用 wait 或同步运行测试。老宿主（rc.2）派发子代理时显式传入 run_in_background: true，新宿主（rc.5）由原生 managed activation 负责派发与结论回传。 派单时明确要求子代理只在需决策、交付或异常时 send_message 回父级，首行分别使用 [question]、[result] 或 [exception]，正文不超过 1800 字符，普通进度和工具日志保留在工单内；最终收尾只给结论、证据路径和未验证事项。根据原生投递身份与工单 inputReceipts 区分受理与进入模型上下文，不承诺模型已读。';
   if(d.batch)section+=' 不向用户提问；连续三轮受阻则标记 blocked。';
   if(writeSwarm)section+=` 编码子代理${d.audit?'和 verifier ':''}可用 swarm_board 的 verify 动作在宿主只读沙箱内运行测试。`;
   if(d.readonly)section+=' 仅只读操作，拒绝提权。';

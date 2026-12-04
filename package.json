@@ -1,6 +1,6 @@
 {
   "name": "@local/dsh-powerpack",
-  "version": "1.1.0-alpha.2",
+  "version": "1.6.0-r6",
   "description": "Cache-friendly DSH powerpack with scoped swarms, continuity, and read-only SideChat",
   "type": "module",
   "icon": "./icon.svg",
@@ -48,8 +48,10 @@
   },
   "scripts": {
     "build": "echo 'no build needed'",
-    "test": "npm run presets:check && node --test test/*.test.mjs",
+    "test": "npm run presets:check && npm run avatars:check && node --test test/*.test.mjs",
     "test:host": "node test/integration/dsh-profile.mjs",
+    "avatars:write": "node scripts/embed-assistant-avatars.mjs --write",
+    "avatars:check": "node scripts/embed-assistant-avatars.mjs --check",
     "presets:write": "node scripts/sync-presets.mjs --write",
     "presets:check": "node scripts/sync-presets.mjs --check"
   },
