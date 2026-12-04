@@ -95,7 +95,7 @@ test('revoked authorization cannot poll or resolve and sweep disposes handle', a
 });
 function storeFixture() {
   const requests=[], remote=new Map(); let gate;
-  const store = vm.runInNewContext(client + '\ncreateSideChatStore', {NAMESPACE:'powerpack',AbortController,setTimeout:()=>1,clearTimeout:()=>{}})({get:()=>({rpc:{call:async(_,method,{args})=>{
+  const store = vm.runInNewContext(client + '\ncreateSideChatStore', {NAMESPACE:'powerpack',AbortController,AbortSignal,setTimeout:()=>1,clearTimeout:()=>{}})({get:()=>({rpc:{call:async(_,method,{args})=>{
     const name=method.split('/').at(-1), r=args.request; requests.push([name,r]);
     if (name==='sidechatSessions') return {ok:true,value:[{id:'A',title:'Alpha',route:{provider:'p',model:'m'}},{id:'B',title:'Beta',route:{provider:'p',model:'m'}}]};
     if (name==='sidechatModels') return {ok:true,value:{groups:[]}};

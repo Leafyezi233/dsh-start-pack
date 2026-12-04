@@ -13,10 +13,10 @@ function fixture(routes = {}) {
       assert.equal(path,'/api');const op=name.split('/').at(-1);const request=JSON.parse(JSON.stringify(payload.args.request??null));calls.push([op,request]);
       const defaults={sidechatSessions:()=>[{id:'main'},{id:'other'}],sidechatModels:()=>({groups:[]}),
         sidechatResolve:r=>({targetSessionId:r.targetSessionId,sideSessionId:null}),
-        sidechatAsk:()=>envelope(),sidechatPoll:()=>envelope(),sidechatReset:r=>({accepted:true,targetSessionId:r.targetSessionId})};
+        sidechatAsk:()=>envelope({accepted:true}),sidechatPoll:()=>envelope(),sidechatReset:r=>({accepted:true,targetSessionId:r.targetSessionId})};
       assert.ok(routes[op]||defaults[op],name);
       return {ok:true,value:await (routes[op]||defaults[op])(request,signal)};
-    }}}:undefined},AbortController,
+    }}}:undefined},AbortController,AbortSignal,
     setTimeout:fn=>{timers.set(++next,fn);return next;},clearTimeout:id=>timers.delete(id),
   });
   const open=async()=>{store.bind('main',{title:'A'});store.authorize('owner');await store.open()};
@@ -36,7 +36,7 @@ test('late admission after collapse stays on host; reopening resolves to that ex
   let settle,started=false;
   const f=fixture({sidechatAsk:()=>new Promise(r=>{settle=x=>{started=true;r(x)}}),
     sidechatResolve:r=>started?f.envelope({messages:[{role:'assistant',text:'late'}]}):({targetSessionId:r.targetSessionId,sideSessionId:null})});
-  await f.open();const ask=f.store.ask('one');f.store.close();settle(f.envelope());await ask;
+  await f.open();const ask=f.store.ask('one');f.store.close();settle(f.envelope({accepted:true}));await ask;
   assert.equal(f.store.getSnapshot().open,false);
   await f.store.open();assert.equal(f.store.getSnapshot().messages[0].text,'late');
   assert.equal(f.calls.filter(([m])=>m==='sidechatAsk').length,1);
@@ -65,4 +65,90 @@ test('model reset is guarded by instance and request and preserves private unsen
   assert.deepEqual(f.calls.find(([m])=>m==='sidechatReset')[1],{targetSessionId:'main',sideSessionId:'side:1',requestId:'one'});
   assert.equal(f.store.getSnapshot().id,null);assert.equal(f.store.getSnapshot().draft,'new draft');
   assert.equal(f.store.getSnapshot().modelKey,model);assert.equal(f.store.getSnapshot().messages.length,0);
+});
+test('Stop waits for the next Ask receipt and uses its exact binding once', async () => {
+  const ask = Promise.withResolvers();
+  const stop = Promise.withResolvers();
+  const f = fixture({
+    sidechatResolve: () => f.envelope(),
+    sidechatAsk: () => ask.promise,
+    sidechatPoll: () => f.envelope({ requestId: 'two', running: true }),
+    sidechatStop: () => stop.promise,
+  });
+  await f.open();
+  const sending = f.store.ask('next question');
+  assert.equal(f.store.getSnapshot().sending, true);
+  assert.equal(f.store.getSnapshot().canStop, false);
+  await f.store.stopTurn();
+  await f.store.ask('duplicate click');
+  assert.equal(f.calls.filter(([method]) => method === 'sidechatStop').length, 0);
+  assert.equal(f.calls.filter(([method]) => method === 'sidechatAsk').length, 1);
+  ask.resolve(f.envelope({ accepted: true, requestId: 'two', messages: undefined }));
+  await sending;
+  assert.equal(f.store.getSnapshot().canStop, true);
+  const stopping = f.store.stopTurn();
+  await f.store.stopTurn();
+  assert.deepEqual(f.calls.filter(([method]) => method === 'sidechatStop'), [
+    ['sidechatStop', { targetSessionId: 'main', sideSessionId: 'side:1', requestId: 'two' }],
+  ]);
+  stop.resolve(f.envelope({ requestId: 'two', stopped: true }));
+  await stopping;
+  assert.equal(f.store.getSnapshot().canStop, false);
+});
+test('an unconfirmed Ask is retained separately while Resolve displays the actual running turn', async () => {
+  const ask = Promise.withResolvers();
+  let remote;
+  const f = fixture({
+    sidechatResolve: r => remote && r.targetSessionId === 'main' ? remote : { targetSessionId: r.targetSessionId, sideSessionId: null },
+    sidechatAsk: () => ask.promise,
+  });
+  await f.open();
+  const sending = f.store.ask('unconfirmed question');
+  f.store.bind('other');
+  await tick();
+  f.store.setDraft('other draft');
+  remote = f.envelope({ requestId: 'other-window', running: true });
+  f.store.bind('main');
+  await tick();
+  assert.equal(f.store.getSnapshot().canStop, false);
+  ask.reject(new DOMException('timeout', 'TimeoutError'));
+  await sending;
+  assert.equal(f.store.getSnapshot().notice, 'uncertain');
+  assert.equal(f.store.getSnapshot().recovery[0].text, 'unconfirmed question');
+  assert.equal(f.store.getSnapshot().draft, '');
+  assert.equal(f.store.getSnapshot().requestId, 'other-window');
+  assert.equal(f.store.getSnapshot().canStop, true);
+  assert.equal(f.calls.filter(([method]) => method === 'sidechatAsk').length, 1);
+  assert.equal(f.calls.filter(([method]) => method === 'sidechatStop').length, 0);
+  f.store.bind('other');
+  assert.equal(f.store.getSnapshot().draft, 'other draft');
+});
+test('switching away after the receipt and back ignores an old poll frame', async () => {
+  const poll = Promise.withResolvers();
+  let remote;
+  const f = fixture({
+    sidechatResolve: r => remote && r.targetSessionId === 'main' ? remote : { targetSessionId: r.targetSessionId, sideSessionId: null },
+    sidechatAsk: () => f.envelope({ accepted: true, running: true }),
+    sidechatPoll: () => poll.promise,
+  });
+  await f.open();
+  const sending = f.store.ask('question in A');
+  await tick();
+  assert.equal(f.store.getSnapshot().canStop, true);
+  f.store.setDraft('draft A');
+  f.store.bind('other');
+  await tick();
+  f.store.setDraft('draft B');
+  assert.equal(f.store.getSnapshot().requestId, null);
+  remote = f.envelope({ requestId: 'two', messages: [{ role: 'assistant', text: 'new response' }] });
+  f.store.bind('main');
+  await tick();
+  poll.resolve(f.envelope({ running: true, messages: [{ role: 'assistant', text: 'old frame' }] }));
+  await sending;
+  assert.equal(f.store.getSnapshot().requestId, 'two');
+  assert.equal(f.store.getSnapshot().messages[0].text, 'new response');
+  assert.equal(f.store.getSnapshot().draft, 'draft A');
+  assert.equal(f.store.getSnapshot().canStop, false);
+  f.store.bind('other');
+  assert.equal(f.store.getSnapshot().draft, 'draft B');
 });
