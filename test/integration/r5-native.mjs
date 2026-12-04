@@ -200,6 +200,9 @@ if (playwrightPrefix) {
   await launcher.click();
   const drawer = page.getByRole('dialog', { name: 'SideChat' });
   const sideInput = drawer.getByRole('textbox');
+  await sideInput.focus();
+  assert(await sideInput.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'),
+   'SideChat shows the existing focus ring on its textarea');
   await sideInput.fill('SIDE-A');
   await sideInput.press('Enter');
   await drawer.getByText('Fixture reply for SIDE-A', { exact: true }).waitFor();
@@ -223,6 +226,10 @@ if (playwrightPrefix) {
   await drawer.getByRole('button', { name: 'Close', exact: true }).click();
   console.log(`PASS DSH Web ${version} SideChat: delayed receipt locks Stop, then Stop addresses the new request exactly once`);
 
+  await dotButton.click();
+  await chat.waitFor();
+  await sideTarget.click();
+  await chat.waitFor({ state: 'hidden' });
   await dotButton.click();
   await chat.waitFor();
   seed(dotId, 'HOLD-DOT');
@@ -261,9 +268,23 @@ if (playwrightPrefix) {
    action: 'deliveryStatus', sessionId: dotId, requestId: sentA.requestId,
   })).status, 'recorded');
   await until(bubblesInOrder, 'native transcript retains A then B');
+  if (tag === 'rc5') {
+   const chatTab = page.locator('[data-conversation-tabs] button[role="tab"]').first();
+   await chatTab.waitFor({ state: 'attached' });
+   assert.equal(await chatTab.isVisible(), false, 'Dot keeps its existing hidden-tab header');
+   await page.evaluate(id => {
+    const key = 'dsh.conversation.' + id;
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), view: 'trajectory' }));
+   }, dotId);
+  }
   await page.reload();
   await chat.waitFor();
   await until(bubblesInOrder, 'native transcript retains A then B after reloading');
+  if (tag === 'rc5') {
+   await until(() => page.evaluate(id => JSON.parse(localStorage.getItem('dsh.conversation.' + id))?.view === 'chat', dotId),
+    'Dot restored and saved the native Chat view');
+   console.log(`PASS DSH Web ${version} Dot: an existing Trajectory preference recovers to Chat with the existing header`);
+  }
   assert.deepEqual(pageErrors, []);
   console.log(`PASS DSH Web ${version} Dot: B admitted first, A timed out, read-only ID lookup, one occurrence each, A/B visual order through reload`);
  } catch (error) {
