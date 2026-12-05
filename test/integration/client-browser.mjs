@@ -495,7 +495,7 @@ try {
     assert.ok((await stopRpc).ok());
     await drawer.getByText("(Stopped)", { exact: true }).waitFor();
     assert.equal(await sideInput.inputValue(), "Next draft stays here");
-    await drawer.getByRole("button", { name: "Insert into composer" }).click();
+    await drawer.getByRole("button", { name: "Insert into main chat" }).click();
     await drawer.waitFor({ state: "hidden" });
     assert.match(await dotInput.evaluate(element => element.value ?? element.innerText), /^Existing main draft\nBrowser fixture verified/);
     assert.ok(await dotInput.evaluate(element => document.activeElement === element));
@@ -620,7 +620,7 @@ try {
     await drawer.getByRole("button", { name: /✓ Copied|✓ 已复制/ }).waitFor();
     assert.match(await page.evaluate(() => navigator.clipboard.readText()), /independent reply/);
     await copy.waitFor();
-    await drawer.getByRole("button", { name: "Insert into composer" }).click();
+    await drawer.getByRole("button", { name: "Insert into main chat" }).click();
     await drawer.getByRole("button", { name: /✓ Copied|✓ 已复制/ }).waitFor();
     await copy.waitFor();
     await page.evaluate(() => {

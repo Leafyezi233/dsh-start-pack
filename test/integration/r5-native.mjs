@@ -153,8 +153,11 @@ if (playwrightPrefix) {
   page = await browser.newPage({ locale: 'en-US' });
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => pageErrors.push(error.message));
+  let idleRefreshes = 0;
   page.on('response', async response => {
-   if (rpcCall(response.request()).method !== 'powerpack/status') return;
+   const { method } = rpcCall(response.request());
+   if (['powerpack/sidechatResolve', 'powerpack/sidechatPoll'].includes(method) && response.ok()) idleRefreshes++;
+   if (method !== 'powerpack/status') return;
    const result = (await response.json().catch(() => ({}))).result;
    webStatus = { ok: result?.ok, sideChat: result?.value?.capabilities?.sideChat, auth: result?.value?.sideChatAuth?.mode,
     sessions: result?.value?.sessions?.map(row => row.id), error: result?.error?.code };
@@ -260,6 +263,34 @@ if (playwrightPrefix) {
   await sideInput.press('Enter');
   await drawer.getByText('Fixture reply for SIDE-A', { exact: true }).waitFor();
   assert.equal(await quick.count(),0,'quick prompts do not occupy the composer after the first message');
+  const reply = drawer.getByText('Fixture reply for SIDE-A', { exact: true });
+  const moreActions = drawer.getByRole('button', { name:'More reply actions', exact:true });
+  const insertMain = drawer.getByRole('button', { name:'Insert into main chat', exact:true });
+  const copyReply = drawer.getByRole('button', { name:'Copy', exact:true });
+  const handoff = drawer.getByRole('button', { name:'Hand off to Assistant', exact:true });
+  await insertMain.waitFor();
+  assert(await copyReply.isVisible());
+  assert.equal(await handoff.count(), 0);
+  await moreActions.click();
+  await handoff.waitFor();
+  await handoff.focus();
+  await reply.evaluate(node => {
+   node.dataset.ppReviewAnchor = 'kept';
+   const range = document.createRange();
+   range.selectNodeContents(node);
+   document.getSelection().removeAllRanges();
+   document.getSelection().addRange(range);
+  });
+  const beforeRefreshes = idleRefreshes;
+  await until(() => idleRefreshes >= beforeRefreshes + 2, 'two background SideChat refreshes');
+  assert.equal(await reply.getAttribute('data-pp-review-anchor'), 'kept', 'refresh does not replace unchanged message nodes');
+  assert.equal(await reply.evaluate(() => document.getSelection().toString()), 'Fixture reply for SIDE-A');
+  assert(await handoff.evaluate(el => el === document.activeElement), 'refresh does not steal focus from reply actions');
+  await page.keyboard.press('Escape');
+  assert.equal(await moreActions.getAttribute('aria-expanded'), 'false');
+  assert(await moreActions.evaluate(el => el === document.activeElement));
+  await reply.evaluate(() => document.getSelection().removeAllRanges());
+
   if (process.env.PP_UI_PREVIEW_DIR)
    await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'04-SideChat-对话.png'),animations:'disabled'});
   const wideViewport = page.viewportSize();
@@ -304,6 +335,10 @@ if (playwrightPrefix) {
   assert.equal(await separator.getAttribute('aria-valuenow'),maxWidth);
   await page.keyboard.press('ArrowRight');
   assert.equal(await separator.getAttribute('aria-valuenow'),String(Number(maxWidth)-10));
+  await page.setViewportSize({width:420,height:780});
+  await separator.waitFor({state:'hidden'});
+  assert(await drawer.getByRole('button',{name:'Close',exact:true}).evaluate(el => el === document.activeElement),
+   'focus moves to the in-panel close button when shrinking hides the separator');
   await page.setViewportSize(wideViewport);
   const first = await call('sidechatResolve', { targetSessionId: targetId });
   await sideInput.fill('SIDE-B');
