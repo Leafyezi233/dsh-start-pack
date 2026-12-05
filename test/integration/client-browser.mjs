@@ -263,6 +263,9 @@ try {
   await chat.click();
   await modeError.waitFor({ state: "hidden" });
   await page.waitForFunction(() => document.querySelector('.pp-mode-dock button[aria-pressed="true"]')?.textContent.includes('Chat'));
+  const heroPlaceholder = composer.locator("[data-composer-placeholder]");
+  await heroPlaceholder.getByText("Ask something", { exact: true }).waitFor();
+  assert.equal(await composerInput.getAttribute("aria-label"), "Ask something");
   const modelTrigger = composer.locator('button[aria-haspopup="menu"][class$="_trigger"]:visible');
   await modelTrigger.waitFor();
   assert.equal(await modelTrigger.evaluate(button => getComputedStyle(button).borderTopWidth), "0px");
@@ -273,6 +276,8 @@ try {
   await page.keyboard.press("Escape");
   await modelMenu.waitFor({ state: "hidden" });
   await dock.getByRole("button", { name: "Work", exact: true }).click();
+  await heroPlaceholder.getByText("Describe what you want to get done", { exact: true }).waitFor();
+  assert.equal(await composerInput.getAttribute("aria-label"), "Describe what you want to get done");
   const workMenu = dock.getByRole("button", { name: /Choose work preset|选择工作预设/ });
   await workMenu.click();
   const popover = dock.locator(".pp-mode-popover");
