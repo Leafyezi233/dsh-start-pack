@@ -167,6 +167,12 @@ node test/integration/dsh-version-upgrade.mjs /path/to/dsh-022-rc5 /path/to/dsh-
 node test/integration/billion-engine.mjs /path/to/dsh-022-rc5 /path/to/billion-context/package /path/to/bundle
 ```
 
+## Design review / 界面评审
+
+PowerPack bundles `dsh-impeccable`, a text-only DSH adaptation of Impeccable Critique and Polish. Ask the agent to load that skill for a read-only interface critique or an authorized refinement. It follows the current project's `DESIGN.md` and the native DSH controls. It does not install the upstream CLI or its hooks.
+
+评审时让助手加载 `dsh-impeccable` 并用 critique；确认要细修后再用 polish。插件只打包说明，不装上游程序，也不会更改界面主题。来源和许可见 [Skill 署名](skills/dsh-impeccable/NOTICE.md)。
+
 ## Acknowledgments / 致谢
 
 Thanks to [OpenAI Codex](https://openai.com/codex/), [Anthropic Claude](https://www.anthropic.com/claude), and Gemini via [Google Antigravity](https://antigravity.google/) for assisting with the development of DSH Powerpack.

@@ -153,8 +153,11 @@ if (playwrightPrefix) {
   page = await browser.newPage({ locale: 'en-US' });
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => pageErrors.push(error.message));
+  let idleRefreshes = 0;
   page.on('response', async response => {
-   if (rpcCall(response.request()).method !== 'powerpack/status') return;
+   const { method } = rpcCall(response.request());
+   if (['powerpack/sidechatResolve', 'powerpack/sidechatPoll'].includes(method) && response.ok()) idleRefreshes++;
+   if (method !== 'powerpack/status') return;
    const result = (await response.json().catch(() => ({}))).result;
    webStatus = { ok: result?.ok, sideChat: result?.value?.capabilities?.sideChat, auth: result?.value?.sideChatAuth?.mode,
     sessions: result?.value?.sessions?.map(row => row.id), error: result?.error?.code };
@@ -239,12 +242,116 @@ if (playwrightPrefix) {
   }
   const sideInput = drawer.getByRole('textbox');
   await until(() => sideInput.isEnabled(), 'SideChat textarea is enabled');
+  const contextButton = drawer.getByRole('button', { name: 'Context budget', exact: true });
+  const gauge = drawer.locator('.pp-gauge');
+  const quick = drawer.locator('.pp-quick');
+  await quick.waitFor();
+  await gauge.waitFor({state:'hidden'});
+  await contextButton.click();
+  await gauge.waitFor();
+  await page.keyboard.press('Escape');
+  await gauge.waitFor({state:'hidden'});
+  assert(await drawer.isVisible(), 'first Escape closes the waterline, not SideChat');
+  assert(await contextButton.evaluate(el=>el===document.activeElement));
+  assert.equal(await drawer.locator('.pp-header .pp-wing-bound').textContent(), 'Browser acceptance');
+  if (process.env.PP_UI_PREVIEW_DIR)
+   await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'03-SideChat-空白.png'),animations:'disabled'});
   await sideInput.focus();
   assert(await sideInput.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'),
    'SideChat shows the existing focus ring on its textarea');
   await sideInput.fill('SIDE-A');
   await sideInput.press('Enter');
   await drawer.getByText('Fixture reply for SIDE-A', { exact: true }).waitFor();
+  assert.equal(await quick.count(),0,'quick prompts do not occupy the composer after the first message');
+  const reply = drawer.getByText('Fixture reply for SIDE-A', { exact: true });
+  const moreActions = drawer.getByRole('button', { name:'More reply actions', exact:true });
+  const insertMain = drawer.getByRole('button', { name:'Insert into main chat', exact:true });
+  const copyReply = drawer.getByRole('button', { name:'Copy', exact:true });
+  const handoff = drawer.getByRole('button', { name:'Hand off to Assistant', exact:true });
+  await insertMain.waitFor();
+  assert(await copyReply.isVisible());
+  assert.equal(await handoff.count(), 0);
+  await moreActions.click();
+  await handoff.waitFor();
+  await handoff.focus();
+  await reply.evaluate(node => {
+   node.dataset.ppReviewAnchor = 'kept';
+   const range = document.createRange();
+   range.selectNodeContents(node);
+   document.getSelection().removeAllRanges();
+   document.getSelection().addRange(range);
+  });
+  const beforeRefreshes = idleRefreshes;
+  await until(() => idleRefreshes >= beforeRefreshes + 2, 'two background SideChat refreshes');
+  assert.equal(await reply.getAttribute('data-pp-review-anchor'), 'kept', 'refresh does not replace unchanged message nodes');
+  assert.equal(await reply.evaluate(() => document.getSelection().toString()), 'Fixture reply for SIDE-A');
+  assert(await handoff.evaluate(el => el === document.activeElement), 'refresh does not steal focus from reply actions');
+  await page.keyboard.press('Escape');
+  assert.equal(await moreActions.getAttribute('aria-expanded'), 'false');
+  assert(await moreActions.evaluate(el => el === document.activeElement));
+  await reply.evaluate(() => document.getSelection().removeAllRanges());
+
+  if (process.env.PP_UI_PREVIEW_DIR)
+   await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'04-SideChat-对话.png'),animations:'disabled'});
+  const wideViewport = page.viewportSize();
+  await page.setViewportSize({width:420,height:780});
+  await until(async () => await drawer.getAttribute('data-wing-mode') === 'overlay', 'narrow drawer uses overlay');
+  assert.equal(await page.getByRole('button',{name:'Collapse SideChat'}).count(),0,'an offscreen close arrow is not tabbable');
+  assert(await drawer.getByRole('button',{name:'Close',exact:true}).isVisible());
+  await until(() => drawer.evaluate(el => {
+   const { left, right } = el.getBoundingClientRect();
+   return left >= -1 && right <= innerWidth + 1;
+  }), 'settled drawer stays in the narrow viewport even after keyboard focus');
+  assert(await moreActions.evaluate(el => el === document.activeElement), 'shrinking does not steal visible reply-action focus');
+  assert(await drawer.getByRole('button',{name:'Close',exact:true}).evaluate(el => {
+   const { x, y, width, height } = el.getBoundingClientRect();
+   return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), 'the in-panel close button can actually be clicked in a narrow viewport');
+  assert(await drawer.locator('.pp-composer').evaluate(form => {
+   const send = form.querySelector('.pp-send');
+   return form.getBoundingClientRect().right - send.getBoundingClientRect().right < 14;
+  }), 'send stays on the right when the keyboard hint is hidden');
+  const sideModel = drawer.getByRole('combobox', { name:'SideChat model', exact:true });
+  await sideModel.waitFor();
+  assert.equal(await page.locator('button.pp-side-trigger').getAttribute('aria-controls'), await drawer.getAttribute('id'));
+  assert.equal(await contextButton.getAttribute('aria-controls'), await gauge.getAttribute('id'));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  assert(await drawer.evaluate(el => getComputedStyle(el).animationName === 'none' &&
+   getComputedStyle(el).transitionDuration.split(',').every(v => parseFloat(v) === 0)), 'reduced-motion disables drawer animations');
+  if (process.env.PP_UI_PREVIEW_DIR)
+   await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'06-SideChat-窄窗口.png'),animations:'disabled'});
+  // Escape closes a disclosure first; a second Escape returns focus to the nonmodal opener.
+  await contextButton.click();
+  await gauge.waitFor();
+  await page.keyboard.press('Escape');
+  await gauge.waitFor({state:'hidden'});
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({state:'hidden'});
+  assert(await launcher.evaluate(el => el===document.activeElement), 'keyboard closing restores SideChat opener focus');
+  await until(() => launcher.evaluate(el => {
+   const { x, y, width, height } = el.getBoundingClientRect();
+   return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), 'the restored opener is back inside the visible host frame');
+  await page.keyboard.press('Enter');
+  await drawer.waitFor();
+  await drawer.getByText('Fixture reply for SIDE-A',{exact:true}).waitFor();
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.setViewportSize({width:1750,height:820});
+  const separator = page.getByRole('separator',{name:'SideChat'});
+  await separator.waitFor({state:'visible'});
+  await separator.focus();
+  await page.keyboard.press('Home');
+  assert.equal(await separator.getAttribute('aria-valuenow'),'340');
+  await page.keyboard.press('End');
+  const maxWidth = await separator.getAttribute('aria-valuemax');
+  assert.equal(await separator.getAttribute('aria-valuenow'),maxWidth);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await separator.getAttribute('aria-valuenow'),String(Number(maxWidth)-10));
+  await page.setViewportSize({width:420,height:780});
+  await separator.waitFor({state:'hidden'});
+  assert(await drawer.getByRole('button',{name:'Close',exact:true}).evaluate(el => el === document.activeElement),
+   'focus moves to the in-panel close button when shrinking hides the separator');
+  await page.setViewportSize(wideViewport);
   const first = await call('sidechatResolve', { targetSessionId: targetId });
   await sideInput.fill('SIDE-B');
   await sideInput.press('Enter');
@@ -285,8 +392,38 @@ if (playwrightPrefix) {
   await page.getByRole('button', { name: 'Assistant options', exact: true }).waitFor();
   await page.getByRole('button', { name: 'New session', exact: true }).first().click();
   await page.locator(`[data-conversation-content][data-conversation-session]:not([data-conversation-session="${dotId}"]):visible`).waitFor();
+  const dock = page.locator('.pp-mode-dock[data-pp-ui-mode="chat"]');
+  const shortcut = dock.getByRole('button', { name: 'Map the project', exact: true });
+  const blankEditor = page.locator('[data-composer-card]:visible').getByRole('textbox');
+  const readDraft = () => blankEditor.evaluate(el => el.value ?? el.innerText);
+  const originalDraft = 'Keep this unsent draft';
+  const example = 'Map the project directories and entry points';
+  const promptsBefore = texts.length;
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await blankEditor.fill(originalDraft);
+  await shortcut.click();
+  const hint = dock.getByRole('status').filter({ hasText: 'Draft kept.' });
+  await hint.waitFor();
+  assert.equal(await readDraft(), originalDraft);
+  await dock.getByRole('button', { name: 'Copy example', exact: true }).click();
+  await hint.filter({ hasText: 'Example copied.' }).waitFor();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), example);
+  assert.equal(await readDraft(), originalDraft);
+  await blankEditor.clear();
+  await shortcut.click();
+  await hint.waitFor({ state: 'hidden' });
+  assert.equal(await readDraft(), example);
+  assert.equal(texts.length, promptsBefore, 'Quick prompt and copy must not send');
+  await blankEditor.clear();
+  console.log(`PASS DSH Web ${version} quick example: draft protected, copy works, empty composer filled without sending`);
   await dotButton.click();
   await chat.waitFor();
+  const identity = page.locator('.pp-assistant-identity');
+  await identity.waitFor();
+  assert.equal(await identity.getAttribute('data-pp-compact'),null,'new Assistant keeps the full pixel avatar');
+  const emptyHeader = await identity.boundingBox();
+  if (process.env.PP_UI_PREVIEW_DIR)
+   await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'01-助手-空白.png'),animations:'disabled'});
   seed(dotId, 'HOLD-DOT');
   await until(() => texts.includes('HOLD-DOT'), 'fixture entered Dot turn');
   const waiting = chat.locator('.pp-dot-ellipsis');
@@ -302,6 +439,17 @@ if (playwrightPrefix) {
   showFirstText();
   await chat.getByText('Fixture reply for HOLD-DOT', {exact:true}).waitFor();
   await waiting.waitFor({state:'detached'});
+  await identity.and(page.locator('[data-pp-compact]')).waitFor();
+  assert((await identity.boundingBox()).height < emptyHeader.height,'messages use a compact Assistant identity');
+  if (process.env.PP_UI_PREVIEW_DIR) {
+   await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'02-助手-对话.png'),animations:'disabled'});
+   const wide = page.viewportSize();
+   await page.setViewportSize({width:600,height:820});
+   await identity.waitFor();
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+   await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'05-助手-窄窗口.png'),animations:'disabled'});
+   await page.setViewportSize(wide);
+  }
   assert.equal(root.agents.get(dotId).status, 'running', 'ellipsis disappears on first output, not after the run ends');
 
   const a = root.agents.get(dotId);
