@@ -308,6 +308,21 @@ try {
   await chat.click();
   await page.waitForFunction(() => document.querySelector('.pp-mode-dock button[aria-pressed="true"]')?.textContent.includes('Chat'));
 
+  const examples = dock.getByRole("group", { name: "Example prompts" }).getByRole("button");
+  const viewport = page.viewportSize();
+  try {
+    await page.setViewportSize({ width: 430, height: 800 });
+    assert.equal(await examples.count(), 3);
+    for (const button of await examples.all()) {
+      assert.equal(await button.isVisible(), true);
+      const rect = await button.boundingBox();
+      assert.ok(rect.height >= 24 && rect.x >= 0 && rect.x + rect.width <= 430,
+        "Examples should stay available with a usable hit area in a narrow viewport");
+    }
+  } finally {
+    await page.setViewportSize(viewport);
+  }
+
   const suggestion = "Map the project directories and entry points";
   assert.equal(await page.locator(".pp-session-hud").count(), 0);
   await dock.getByRole("button", { name: "Map the project", exact: true }).click();
