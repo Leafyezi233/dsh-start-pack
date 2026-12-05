@@ -239,12 +239,29 @@ if (playwrightPrefix) {
   }
   const sideInput = drawer.getByRole('textbox');
   await until(() => sideInput.isEnabled(), 'SideChat textarea is enabled');
+  const contextButton = drawer.getByRole('button', { name: 'Context budget', exact: true });
+  const gauge = drawer.locator('.pp-gauge');
+  const quick = drawer.locator('.pp-quick');
+  await quick.waitFor();
+  await gauge.waitFor({state:'hidden'});
+  await contextButton.click();
+  await gauge.waitFor();
+  await page.keyboard.press('Escape');
+  await gauge.waitFor({state:'hidden'});
+  assert(await drawer.isVisible(), 'first Escape closes the waterline, not SideChat');
+  assert(await contextButton.evaluate(el=>el===document.activeElement));
+  assert.equal(await drawer.locator('.pp-header .pp-wing-bound').textContent(), 'Browser acceptance');
+  if (process.env.PP_UI_PREVIEW_DIR)
+   await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'03-SideChat-空白.png'),animations:'disabled'});
   await sideInput.focus();
   assert(await sideInput.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'),
    'SideChat shows the existing focus ring on its textarea');
   await sideInput.fill('SIDE-A');
   await sideInput.press('Enter');
   await drawer.getByText('Fixture reply for SIDE-A', { exact: true }).waitFor();
+  assert.equal(await quick.count(),0,'quick prompts do not occupy the composer after the first message');
+  if (process.env.PP_UI_PREVIEW_DIR)
+   await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'04-SideChat-对话.png'),animations:'disabled'});
   const first = await call('sidechatResolve', { targetSessionId: targetId });
   await sideInput.fill('SIDE-B');
   await sideInput.press('Enter');
@@ -287,6 +304,12 @@ if (playwrightPrefix) {
   await page.locator(`[data-conversation-content][data-conversation-session]:not([data-conversation-session="${dotId}"]):visible`).waitFor();
   await dotButton.click();
   await chat.waitFor();
+  const identity = page.locator('.pp-assistant-identity');
+  await identity.waitFor();
+  assert.equal(await identity.getAttribute('data-pp-compact'),null,'new Assistant keeps the full pixel avatar');
+  const emptyHeader = await identity.boundingBox();
+  if (process.env.PP_UI_PREVIEW_DIR)
+   await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'01-助手-空白.png'),animations:'disabled'});
   seed(dotId, 'HOLD-DOT');
   await until(() => texts.includes('HOLD-DOT'), 'fixture entered Dot turn');
   const waiting = chat.locator('.pp-dot-ellipsis');
@@ -302,6 +325,17 @@ if (playwrightPrefix) {
   showFirstText();
   await chat.getByText('Fixture reply for HOLD-DOT', {exact:true}).waitFor();
   await waiting.waitFor({state:'detached'});
+  await identity.and(page.locator('[data-pp-compact]')).waitFor();
+  assert((await identity.boundingBox()).height < emptyHeader.height,'messages use a compact Assistant identity');
+  if (process.env.PP_UI_PREVIEW_DIR) {
+   await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'02-助手-对话.png'),animations:'disabled'});
+   const wide = page.viewportSize();
+   await page.setViewportSize({width:600,height:820});
+   await identity.waitFor();
+   assert(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
+   await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'05-助手-窄窗口.png'),animations:'disabled'});
+   await page.setViewportSize(wide);
+  }
   assert.equal(root.agents.get(dotId).status, 'running', 'ellipsis disappears on first output, not after the run ends');
 
   const a = root.agents.get(dotId);
