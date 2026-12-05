@@ -1,8 +1,10 @@
-# pp-build：工具结果返回后，DSH 重新读取运行时上下文
+# pp-build：DSH 0.2.2-rc.5 宿主参考补丁（非插件修复）
 
 ## 状态
 
-本分支撤回首次在 PowerPack 组装钩子里按名字补空的方案，改为随仓库提供一份 **DSH 宿主补丁**。它不自动修改已安装的 DSH：只更新 PowerPack 插件不会应用此修复。原 Windows nightly 报告尚未取得精确构建与故障日志，**不因此关闭反馈**。
+本仓库仅存放一份 **DSH 宿主参考补丁**，替代早期在 PowerPack 组装钩子里按名字补空的方案。补丁不进入插件安装包，不会自动修改已安装的 DSH；只更新 PowerPack 不会应用它。
+
+已有隔离验证覆盖工具返回后、下一步组装或请求前刷新时的缺失上下文。Windows Desktop 0.2.2-rc.5 另有一份报告，首轮在 `step/start` 前就失败。该报告的根因未确认，这份补丁不视为修复，也不据此关闭反馈。
 
 原候选只清理了第一份组装快照。DSH 在发送请求前还会根据有效注册重新读取上下文，第二次可以再次拿到 undefined。组装快照也不带注册时的 `required`，所以不能按名字推定可选。真实提供者回归确认了这个漏修。参考 [DSH 的刷新入口](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/core/agent-loop/src/agent.ts#L448-L456) 和 [对应的刷新逻辑](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.2-rc.5/packages/core/system-prompt/src/index.ts#L581-L609)。
 
@@ -25,4 +27,4 @@ git apply /path/to/dsh-start-pack/patches/dsh-0.2.2-rc.5/prompt-context-boundary
 
 PowerPack 常规测试 174 项通过；本提交不随插件安装修改宿主文件。
 
-若 Windows 仍失败，优先核对外层 `tool/result`、第二个 `step/start` 和错误堆栈；不需要提交对话正文、被读取文件或令牌。
+若失败发生在工具返回后，核对外层 `tool/result`、第二个 `step/start` 和错误堆栈。若首轮在 `step/start` 前失败，应分别定位工具解析、提示组装或 `pre-step` 回调，不假定是同一个根因。排查不需要提交对话正文、被读取文件或令牌。
