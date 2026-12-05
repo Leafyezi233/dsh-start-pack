@@ -298,7 +298,15 @@ if (playwrightPrefix) {
   await until(async () => await drawer.getAttribute('data-wing-mode') === 'overlay', 'narrow drawer uses overlay');
   assert.equal(await page.getByRole('button',{name:'Collapse SideChat'}).count(),0,'an offscreen close arrow is not tabbable');
   assert(await drawer.getByRole('button',{name:'Close',exact:true}).isVisible());
-  assert(await drawer.evaluate(el => el.getBoundingClientRect().left >= -1 && el.getBoundingClientRect().right <= innerWidth + 1));
+  await until(() => drawer.evaluate(el => {
+   const { left, right } = el.getBoundingClientRect();
+   return left >= -1 && right <= innerWidth + 1;
+  }), 'settled drawer stays in the narrow viewport even after keyboard focus');
+  assert(await moreActions.evaluate(el => el === document.activeElement), 'shrinking does not steal visible reply-action focus');
+  assert(await drawer.getByRole('button',{name:'Close',exact:true}).evaluate(el => {
+   const { x, y, width, height } = el.getBoundingClientRect();
+   return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), 'the in-panel close button can actually be clicked in a narrow viewport');
   assert(await drawer.locator('.pp-composer').evaluate(form => {
    const send = form.querySelector('.pp-send');
    return form.getBoundingClientRect().right - send.getBoundingClientRect().right < 14;
@@ -320,6 +328,10 @@ if (playwrightPrefix) {
   await page.keyboard.press('Escape');
   await drawer.waitFor({state:'hidden'});
   assert(await launcher.evaluate(el => el===document.activeElement), 'keyboard closing restores SideChat opener focus');
+  await until(() => launcher.evaluate(el => {
+   const { x, y, width, height } = el.getBoundingClientRect();
+   return el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), 'the restored opener is back inside the visible host frame');
   await page.keyboard.press('Enter');
   await drawer.waitFor();
   await drawer.getByText('Fixture reply for SIDE-A',{exact:true}).waitFor();
