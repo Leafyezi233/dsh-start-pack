@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -61,8 +61,11 @@ async function verifyPhase(phase) {
   }));
   try {
     assert.ok(root.get('ppCompactionGate'), phase + ': Powerpack did not load');
-    assert.equal((await root.skills.list({ cwd })).filter(row => row.provider === 'powerpack-bundled').length,
-      7, phase + ': bundled skills missing');
+    const artifact = phase === 'upgrade' ? candidate : baseline;
+    const expectedSkills = (await readdir(join(resolve(artifact), 'skills'), { withFileTypes: true }))
+      .filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+    assert.deepEqual((await root.skills.list({ cwd })).filter(row => row.provider === 'powerpack-bundled')
+      .map(row => row.name).sort(), expectedSkills, phase + ': bundled skills differ from the installed artifact');
     const inventory = await root.agentPresets.compositionInventory();
     const installed = inventory.find(row => row.id === 'pp-self-audit');
     assert.ok(installed && !installed.broken, phase + ': preset did not load');

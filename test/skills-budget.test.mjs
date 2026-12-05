@@ -7,9 +7,9 @@ import { parse } from 'yaml';
 const skillRoot = new URL('../skills/', import.meta.url);
 const tokenizer = 'deepseek-v3.2';
 const tokenOptions = { addSpecialTokens: false };
-const skillNames = ['context-cache-hygiene','dsh-bundle-packaging','project-memory-handoff','ptc-run-code-patterns','sandbox-permission-guide','self-audit-gate','swarm-orchestration'];
+const skillNames = ['context-cache-hygiene','dsh-bundle-packaging','dsh-impeccable','project-memory-handoff','ptc-run-code-patterns','sandbox-permission-guide','self-audit-gate','swarm-orchestration'];
 
-test('all seven specialized bundled skills have valid frontmatter and fit the content budgets', async (t) => {
+test('all specialized bundled skills have valid frontmatter and fit the content budgets', async (t) => {
   const entries = await readdir(skillRoot, { withFileTypes: true });
   assert.ok(entries.every((entry) => entry.isDirectory()), 'skills contains only skill directories');
   assert.deepEqual(entries.map((entry) => entry.name).sort(), skillNames);
@@ -42,7 +42,17 @@ test('all seven specialized bundled skills have valid frontmatter and fit the co
 
       const body = document.slice(frontmatter[0].length).replaceAll('\r\n', '\n').trim();
       const bodyTokens = await countTokens(body, tokenizer, tokenOptions);
-      assert.ok(bodyTokens >= 400 && bodyTokens <= 2500, `body uses ${bodyTokens} ${tokenizer} tokens`);
+      if (name === 'dsh-impeccable') {
+        // The entry point routes to one bundled playbook; neither is loaded eagerly.
+        assert.ok(bodyTokens <= 500, `design skill entry uses ${bodyTokens} tokens`);
+        for (const mode of ['critique', 'polish']) {
+          const playbook = await readFile(new URL(`${name}/references/${mode}.md`, skillRoot), 'utf8');
+          const total = bodyTokens + await countTokens(playbook, tokenizer, tokenOptions);
+          assert.ok(total >= 400 && total <= 1200, `${mode} workflow uses ${total} tokens`);
+        }
+      } else {
+        assert.ok(bodyTokens >= 400 && bodyTokens <= 2500, `body uses ${bodyTokens} ${tokenizer} tokens`);
+      }
     });
   }
   const catalogTokens = await countTokens(catalogLines.join('\n'), tokenizer, tokenOptions);
