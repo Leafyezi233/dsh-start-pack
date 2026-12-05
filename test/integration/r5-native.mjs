@@ -262,6 +262,49 @@ if (playwrightPrefix) {
   assert.equal(await quick.count(),0,'quick prompts do not occupy the composer after the first message');
   if (process.env.PP_UI_PREVIEW_DIR)
    await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'04-SideChat-对话.png'),animations:'disabled'});
+  const wideViewport = page.viewportSize();
+  await page.setViewportSize({width:420,height:780});
+  await until(async () => await drawer.getAttribute('data-wing-mode') === 'overlay', 'narrow drawer uses overlay');
+  assert.equal(await page.getByRole('button',{name:'Collapse SideChat'}).count(),0,'an offscreen close arrow is not tabbable');
+  assert(await drawer.getByRole('button',{name:'Close',exact:true}).isVisible());
+  assert(await drawer.evaluate(el => el.getBoundingClientRect().left >= -1 && el.getBoundingClientRect().right <= innerWidth + 1));
+  assert(await drawer.locator('.pp-composer').evaluate(form => {
+   const send = form.querySelector('.pp-send');
+   return form.getBoundingClientRect().right - send.getBoundingClientRect().right < 14;
+  }), 'send stays on the right when the keyboard hint is hidden');
+  const sideModel = drawer.getByRole('combobox', { name:'SideChat model', exact:true });
+  await sideModel.waitFor();
+  assert.equal(await page.locator('button.pp-side-trigger').getAttribute('aria-controls'), await drawer.getAttribute('id'));
+  assert.equal(await contextButton.getAttribute('aria-controls'), await gauge.getAttribute('id'));
+  await page.emulateMedia({reducedMotion:'reduce'});
+  assert(await drawer.evaluate(el => getComputedStyle(el).animationName === 'none' &&
+   getComputedStyle(el).transitionDuration.split(',').every(v => parseFloat(v) === 0)), 'reduced-motion disables drawer animations');
+  if (process.env.PP_UI_PREVIEW_DIR)
+   await page.screenshot({path:join(process.env.PP_UI_PREVIEW_DIR,'06-SideChat-窄窗口.png'),animations:'disabled'});
+  // Escape closes a disclosure first; a second Escape returns focus to the nonmodal opener.
+  await contextButton.click();
+  await gauge.waitFor();
+  await page.keyboard.press('Escape');
+  await gauge.waitFor({state:'hidden'});
+  await page.keyboard.press('Escape');
+  await drawer.waitFor({state:'hidden'});
+  assert(await launcher.evaluate(el => el===document.activeElement), 'keyboard closing restores SideChat opener focus');
+  await page.keyboard.press('Enter');
+  await drawer.waitFor();
+  await drawer.getByText('Fixture reply for SIDE-A',{exact:true}).waitFor();
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  await page.setViewportSize({width:1750,height:820});
+  const separator = page.getByRole('separator',{name:'SideChat'});
+  await separator.waitFor({state:'visible'});
+  await separator.focus();
+  await page.keyboard.press('Home');
+  assert.equal(await separator.getAttribute('aria-valuenow'),'340');
+  await page.keyboard.press('End');
+  const maxWidth = await separator.getAttribute('aria-valuemax');
+  assert.equal(await separator.getAttribute('aria-valuenow'),maxWidth);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await separator.getAttribute('aria-valuenow'),String(Number(maxWidth)-10));
+  await page.setViewportSize(wideViewport);
   const first = await call('sidechatResolve', { targetSessionId: targetId });
   await sideInput.fill('SIDE-B');
   await sideInput.press('Enter');
