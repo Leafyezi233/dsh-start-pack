@@ -311,13 +311,33 @@ try {
   const examples = dock.getByRole("group", { name: "Example prompts" }).getByRole("button");
   const viewport = page.viewportSize();
   try {
-    await page.setViewportSize({ width: 430, height: 800 });
-    assert.equal(await examples.count(), 3);
-    for (const button of await examples.all()) {
-      assert.equal(await button.isVisible(), true);
-      const rect = await button.boundingBox();
-      assert.ok(rect.height >= 24 && rect.x >= 0 && rect.x + rect.width <= 430,
-        "Examples should stay available with a usable hit area in a narrow viewport");
+    const work = dock.getByRole("button", { name: "Work", exact: true });
+    const measureModes = async () => {
+      const [a, b] = await Promise.all([chat.boundingBox(), work.boundingBox()]);
+      return [a.x, b.x, (a.x + b.x + b.width) / 2];
+    };
+    for (const width of [430, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.waitForTimeout(380); // The native sidebar can animate when the viewport changes.
+      const before = await measureModes();
+      const card = await composer.boundingBox();
+      assert.ok(Math.abs(before[2] - (card.x + card.width / 2)) <= 1, "Modes should center over the composer");
+      assert.equal(await examples.count(), 3);
+      for (const button of await examples.all()) {
+        assert.equal(await button.isVisible(), true);
+        const rect = await button.boundingBox();
+        assert.ok(rect.height >= 24 && rect.x >= 0 && rect.x + rect.width <= width,
+          "Examples should stay available with a usable hit area in a narrow viewport");
+      }
+      await work.click();
+      await workMenu.waitFor();
+      for (const [i, x] of (await measureModes()).entries()) {
+        assert.ok(Math.abs(x - before[i]) <= 1, "Opening Work must not shift either mode button");
+      }
+      const trigger = await workMenu.boundingBox();
+      assert.ok(trigger.x >= before[1] && trigger.x + trigger.width <= width);
+      await chat.click();
+      await workMenu.waitFor({ state: "hidden" });
     }
   } finally {
     await page.setViewportSize(viewport);
