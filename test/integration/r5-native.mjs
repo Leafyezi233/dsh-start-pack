@@ -28,6 +28,7 @@ await writeFile(overlay,'- id: web-runtime\n  config:\n    openBrowser: false\n 
 const {ctx:root}=await from.runProfile({environment:loadLayeredEnv(profile),profile,patchFiles:[overlay],args:['--host','127.0.0.1','--port','0','--no-open']});
 const provider='r4-local-fixture', model='fixture';
 const texts=[], gates=new Map();
+const fixtureMarkers = /SIDE-A|SIDE-B|HOLD-DOT|SECOND-DOT|THIRD-DOT|RC5-A|RC5-B|BROWSER-STOP-(?:OLD|NEXT)/;
 const workerEntered=Promise.withResolvers(), releaseWorker=Promise.withResolvers();
 let dotId,workerId;
 function* tool(name,args){
@@ -51,9 +52,9 @@ class Fixture extends LlmAdapter {
    await releaseWorker.promise;
   }
 
-  const last=us.findLast(t=>/SIDE-A|SIDE-B|HOLD-DOT|SECOND-DOT|THIRD-DOT|RC5-A|RC5-B/.test(t))??us.at(-1)??'';
+  const last=us.findLast(t=>fixtureMarkers.test(t))??us.at(-1)??'';
   texts.push(last);
-  const match=last.match(/(?:SIDE-A|SIDE-B|HOLD-DOT|SECOND-DOT|THIRD-DOT|RC5-A|RC5-B)/)?.[0]??'LOCAL';
+  const match=last.match(fixtureMarkers)?.[0]??'LOCAL';
   const answer=scenario==='START-WORKER'?'Worker received':scenario==='MODIFY-WORKER'?'Change received while worker runs':scenario==='WORKER-HOLD'?'Synthetic result from worker':'Fixture reply for '+match;
   if(match==='HOLD-DOT') {
    yield {type:'block-start',index:1,blockType:'reasoning'};
@@ -114,12 +115,15 @@ if (playwrightPrefix) {
  const holdModel = gate('HOLD-DOT');
  const showFirstText = gate('DOT-FIRST-TEXT');
  const holdSide = gate('SIDE-B');
+ const endOldTurn = gate('BROWSER-STOP-OLD'), endNextTurn = gate('BROWSER-STOP-NEXT');
+ const allowDotStop = Promise.withResolvers(), staleDotStop = Promise.withResolvers();
  const allowAskAck = Promise.withResolvers();
  const allowFirstSend = Promise.withResolvers();
  const firstSend = Promise.withResolvers();
  const askAccepted = Promise.withResolvers();
  const firstRead = Promise.withResolvers();
  const stops = [], sends = [], lookups = [], pageErrors = [];
+ const dotStops = [];
  let webStatus, targetId;
  function rpcCall(request) {
   const path = new URL(request.url()).pathname;
@@ -165,6 +169,15 @@ if (playwrightPrefix) {
     return route.fulfill({ response });
    }
    if (method === 'powerpack/sidechatStop') stops.push(fields);
+   if (method === 'powerpack/dotSession' && fields?.action === 'stopTurn') {
+    dotStops.push(fields);
+    if (dotStops.length === 1) {
+     await allowDotStop.promise;
+     const response = await route.fetch();
+     staleDotStop.resolve((await response.json()).result.value);
+     return route.fulfill({ response });
+    }
+   }
    if (method === 'powerpack/dotSession' && fields?.action === 'sendFenced') {
     sends.push(fields);
     if (fields.text === 'BROWSER-DOT-A') {
@@ -282,7 +295,9 @@ if (playwrightPrefix) {
   assert.equal(await waiting.textContent(), '…');
   assert.equal(await page.locator('[data-composer-card] button[class*="_primary"]:has(svg rect)').filter({visible:true}).count(), 0);
   assert.equal(await chat.locator('[data-chat-running]').filter({visible:true}).count(), 0);
-  assert.equal(await page.locator('.pp-dot-turn').getByText(/^(Working…|Stop)$/).filter({visible:true}).count(), 0);
+  const stopDot = chat.locator('.pp-dot-turn').getByRole('button', { name: 'Stop', exact: true });
+  await until(async () => await stopDot.isVisible() && await stopDot.isEnabled(), 'Assistant Stop is available while reasoning');
+  assert.equal(await chat.locator('.pp-dot-turn').getByText('Working…', {exact:true}).count(), 0);
   if (process.env.PP_ELLIPSIS_SCREENSHOT) await page.screenshot({ path: process.env.PP_ELLIPSIS_SCREENSHOT });
   showFirstText();
   await chat.getByText('Fixture reply for HOLD-DOT', {exact:true}).waitFor();
@@ -374,6 +389,36 @@ if (playwrightPrefix) {
   });
   assert.deepEqual(style[0].slice(0, 2), style[1].slice(0, 2), 'Replies use the same padding and corner radius as user bubbles');
   assert.notEqual(style[0][2], style[1][2], 'Replies have a different bubble color');
+
+  await a.whenIdle();
+  const visibleProcess = chat.locator('[data-chat-flow-kind="turn-process"]:visible');
+  assert.equal(await visibleProcess.count(), 0, 'Successful activity stays hidden in Assistant');
+  seed(dotId, 'BROWSER-STOP-OLD');
+  await until(() => texts.includes('BROWSER-STOP-OLD'), 'fixture entered the first held turn');
+  const oldFence = (await call('status', { sessionId: dotId })).dotDelivery;
+  await stopDot.click();
+  await until(() => dotStops.length === 1, 'first Assistant Stop RPC');
+  assert.equal(await stopDot.isDisabled(), true, 'Stop is disabled while its request is pending');
+  assert.deepEqual(dotStops[0], { action: 'stopTurn', sessionId: dotId, turn: oldFence.turn, instanceId: oldFence.instanceId });
+
+  endOldTurn();
+  await a.whenIdle();
+  seed(dotId, 'BROWSER-STOP-NEXT');
+  await until(() => texts.includes('BROWSER-STOP-NEXT'), 'fixture entered the next held turn');
+  const nextFence = (await call('status', { sessionId: dotId })).dotDelivery;
+  assert(nextFence.turn > oldFence.turn);
+  allowDotStop.resolve();
+  assert.deepEqual(await within(staleDotStop.promise, 'stale Stop result'), { accepted: false, reason: 'turn-changed' });
+  await chat.getByRole('alert').getByText(/Stop unconfirmed/).waitFor();
+  assert.equal(a.status, 'running', 'a delayed Stop cannot cancel the next turn');
+  await stopDot.click();
+  await visibleProcess.getByRole('button', { name: 'Stopped', exact: true }).waitFor();
+  await stopDot.waitFor({ state: 'hidden' });
+  assert.equal(await visibleProcess.count(), 1, 'Only the stopped outcome is shown');
+  assert.deepEqual(dotStops[1], { action: 'stopTurn', sessionId: dotId, turn: nextFence.turn, instanceId: nextFence.instanceId });
+  assert.equal(dotStops.length, 2);
+  console.log(`PASS DSH Web ${version} Dot: pointer Stop fences delayed requests and shows the native stopped outcome`);
+
   const assistantOptions = page.getByRole('button', { name: 'Assistant options', exact: true });
   const privateMemory = page.getByRole('button', { name: 'Long-term memory', exact: true });
   assert.equal(await privateMemory.count(), 0, 'Memory is not a standalone header button');
@@ -405,7 +450,8 @@ if (playwrightPrefix) {
    (await call('status', { sessionId: targetId })).sessions.some(row => row.id === targetId));
   process.exitCode = 1;
  } finally {
-  allowAskAck.resolve(); allowFirstSend.resolve(); holdSide(); showFirstText(); holdModel(); await browser.close();
+  allowAskAck.resolve(); allowFirstSend.resolve(); allowDotStop.resolve();
+  holdSide(); showFirstText(); holdModel(); endOldTurn(); endNextTurn(); await browser.close();
  }
 }
 
