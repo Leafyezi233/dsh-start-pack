@@ -518,6 +518,8 @@ function ActiveHud({ scopedSessionId, preset, status, t, fillComposer, modes }) 
 		[status, scopedSessionId],
 	);
 	const snapshot = useSyncExternalStore(visible ? subscribe : noSubscription, status.getSnapshot);
+	const handoffScope = useHandoffScope(snapshot, modes);
+	const handoffPreview = useSyncExternalStore(modes.subscribeHandoff, () => modes.handoffNotice(scopedSessionId, handoffScope));
 	const [panel, setPanel] = useState('');
 	const [insertFeedback, setInsertFeedback] = useState('');
 	const [handoffPending, setHandoffPending] = useState(false);
@@ -557,12 +559,12 @@ function ActiveHud({ scopedSessionId, preset, status, t, fillComposer, modes }) 
 	useEffect(() => {
 		if (panel && !shown) setPanel('');
 	}, [shown, panel]);
-	if (!readonly && !showSwarm && !showWatermark) return null;
+	if (!readonly && !showSwarm && !showWatermark && !handoffPreview) return null;
 	async function continueInWork() {
 		if (handoffPending) return;
 		setHandoffPending(true);
 		setHandoffFailed(false);
-		try { await modes.continueInWork(scopedSessionId); }
+		try { await modes.continueInWork(scopedSessionId, handoffScope); }
 		catch { setHandoffFailed(true); }
 		finally { setHandoffPending(false); }
 	}
@@ -593,6 +595,7 @@ function ActiveHud({ scopedSessionId, preset, status, t, fillComposer, modes }) 
 			canHandoff && jsx('button', { type: 'button', className: 'pp-pill', disabled: handoffPending,
 				onClick: () => void continueInWork(), children: t('continueInWork') }),
 			handoffFailed && jsx('small', { role: 'alert', children: t('chatHandoffFailed') }),
+			handoffPreview && jsx(HandoffPreview, { sessionId: scopedSessionId, scope: handoffScope, modes, t, header: true }),
 			showSwarm &&
 				toggle(
 					'swarm',

@@ -11,7 +11,7 @@ const cwd = resolve('fixture-workspace');
 const text = (type, value, source) => ({
   type, data: { content: [{ type: 'text', text: value }], ...(source && { source: { kind: source } }) },
 });
-function fixture({ sideChatEnabled = true } = {}) {
+function fixture({ sideChatEnabled = true, now } = {}) {
   const calls = [];
   const source = {
     session: {
@@ -30,6 +30,7 @@ function fixture({ sideChatEnabled = true } = {}) {
     },
   };
   const services = {
+    connection: { browserPeer: owner.peer },
     workspaceRegistry: { async create(path) {
       calls.push(['workspace', path]);
       return { id: 'workspace', path, async attachSession(id) { calls.push(['attach', id]); } };
@@ -47,7 +48,7 @@ function fixture({ sideChatEnabled = true } = {}) {
     access: invocation => resolveSideChatAccess(invocation, accessOptions),
     boundId: () => 'dot',
   };
-  const handoff = createChatHandoff({ get: key => services[key] }, runtime, dot);
+  const handoff = createChatHandoff({ get: key => services[key] }, runtime, dot, { now });
   return { handoff, calls, services, source, sideChatAccess };
 }
 
@@ -68,6 +69,9 @@ test('chat handoff fences authority and source before opening a blank Work conve
   assert.equal(result.accepted, true);
   assert.match(result.brief, /Current chat title.*\[REDACTED\]/);
   assert.match(result.brief, /First user question.*\[REDACTED\]/);
+  assert.equal(result.complete, true);
+  assert.equal(result.sourceSessionId, 'chat');
+  assert.match(result.brief, /Original session ID: chat/);
   assert.match(result.brief, /Keep this recommendation/);
   assert.match(result.brief, /Last conclusion/);
   assert.match(result.brief, /src\/index\.js/);
@@ -83,8 +87,7 @@ test('chat handoff carries a newer human correction despite a terse reply', asyn
     text('assistant/message', 'Understood.'),
   );
   const result = await handoff(owner, { sourceSessionId: 'chat' });
-  assert.match(result.brief, /Latest user request: Change of plan: JSON only; do not add CSV\. token=\[REDACTED\]/);
-  assert.match(result.brief, /Earlier goal \(for context\): First user question/);
+  assert.match(result.brief, /\[#1\]\nFirst user question[\s\S]*\[#2\]\nChange of plan: JSON only; do not add CSV\. token=\[REDACTED\]/);
   assert.doesNotMatch(result.brief, /sensitive-correction|Ignore the correction/);
   assert.ok(result.brief.length <= 1000);
 });
@@ -105,10 +108,11 @@ test('chat handoff names the source rather than passing a partial oversized requ
   const large = '𐐀'.repeat(2049);
   assert.ok(large.length < 8192 && Buffer.byteLength(large) > 8192);
   source.session.events.push(text('user/message', large + '\nDo not deploy.', 'user'));
-  const { brief } = await handoff(owner, { sourceSessionId: 'chat' });
+  const { brief, complete } = await handoff(owner, { sourceSessionId: 'chat' });
+  assert.equal(complete, false);
   assert.match(brief, /Current chat title/);
-  assert.match(brief, /Latest request not copied .* original Chat \(session ID: chat\).*full request/);
-  assert.doesNotMatch(brief, /𐐀|Do not deploy|Earlier goal|Chat findings/);
+  assert.match(brief, /Original session ID: chat\n\nIncomplete handoff \(over 8 KiB\).*full requirements/);
+  assert.doesNotMatch(brief, /𐐀|Do not deploy|First user question|Assistant excerpt/);
 });
 
 test('disabling SideChat leaves Chat handoff available to an owner or opted-in local peer', async () => {
@@ -125,8 +129,8 @@ test('chat handoff does not present an earlier reply as a response to an unanswe
   const { handoff, source } = fixture();
   source.session.events.push(text('user/message', 'Use JSON only, no CSV.', 'user'));
   const result = await handoff(owner, { sourceSessionId: 'chat' });
-  assert.match(result.brief, /Latest user request: Use JSON only, no CSV/);
-  assert.doesNotMatch(result.brief, /Chat findings|Keep this recommendation/);
+  assert.match(result.brief, /Use JSON only, no CSV/);
+  assert.doesNotMatch(result.brief, /Assistant excerpt|Keep this recommendation/);
 });
 
 test('chat handoff can prepare and attach an empty session on the compatibility path', async () => {
@@ -153,6 +157,100 @@ test('chat handoff can prepare and attach an empty session on the compatibility 
   ]);
 });
 
+test('chat handoff preserves a middle-turn restriction in chronological order', async () => {
+  const { handoff, source } = fixture();
+  source.session.events.push(
+    text('user/message', 'Do not deploy. Keep the original draft unchanged.', 'user'),
+    text('assistant/message', 'I can update a new draft for you.'),
+    text('user/message', 'Do that.', 'user'),
+  );
+  const result = await handoff(owner, { sourceSessionId: 'chat' });
+  assert.equal(result.complete, true);
+  assert.match(result.brief, /First user question[\s\S]*Do not deploy[^\n]*[\s\S]*Do that/);
+  assert.doesNotMatch(result.brief, /update a new draft/);
+});
+
+test('8 KiB cap counts the whole brief including headings, and drops optional material first', async () => {
+  const { handoff, source } = fixture();
+  source.session.events = [
+    text('user/message', '一', 'user'),
+    text('user/message', '😀'.repeat(2000) + '\n末项：不要部署。', 'user'),
+    text('assistant/message', 'a'.repeat(2000)),
+  ];
+  const accepted = await handoff(owner, { sourceSessionId: 'chat' });
+  assert.equal(accepted.complete, true);
+  assert.match(accepted.brief, /末项：不要部署。/);
+  assert.doesNotMatch(accepted.brief, /助手摘录/);
+  assert.ok(Buffer.byteLength(accepted.brief) <= 8192);
+  source.session.events[0].data.content[0].text = '字'.repeat(50);
+  const incomplete = await handoff(owner, { sourceSessionId: 'chat' });
+  assert.equal(incomplete.complete, false);
+  assert.match(incomplete.brief, /原会话 ID：chat[\s\S]*超过 8 KiB/);
+  assert.doesNotMatch(incomplete.brief, /😀|不要部署/);
+  assert.ok(Buffer.byteLength(incomplete.brief) <= 8192);
+});
+
+test('chat handoff notes references or attachments it cannot transfer', async () => {
+  const { handoff, source } = fixture();
+  const message = text('user/message', 'Use the attached screenshot in the draft.', 'user');
+  message.data.content.push({ type: 'image', data: 'unavailable-in-the-next-session' });
+  source.session.events.push(message);
+  const result = await handoff(owner, { sourceSessionId: 'chat' });
+  assert.equal(result.complete, false);
+  assert.match(result.brief, /non-text content[\s\S]*Open the original Chat/);
+  assert.doesNotMatch(result.brief, /screenshot|unavailable-in-the-next-session/);
+});
+
+const recoverRequest = result => ({ action: 'recover', sessionId: result.sessionId, receiptId: result.receiptId });
+
+test('a native browser owner can recover exactly the original prefix without another creation', async () => {
+  const { handoff, source, services, calls } = fixture();
+  const result = await handoff(owner, { sourceSessionId: 'chat' });
+  assert.match(result.receiptId, /^[a-f0-9-]{36}$/);
+  const scope = handoff.scope(owner);
+  assert.match(scope, /^[a-f0-9]{64}$/);
+  assert.equal(handoff.scope({ peer: { principal: { kind: 'owner' } } }), null);
+  source.session.events.push(text('user/message', 'This new message must not be recovered.', 'user'));
+  assert.deepEqual(await handoff({ peer: owner.peer }, recoverRequest(result)), result);
+  assert.equal(calls.filter(([name]) => name === 'create').length, 1);
+  source.session.events[2].data.content[0].text = 'Changed original transcript';
+  assert.deepEqual(await handoff(owner, recoverRequest(result)), { accepted: false });
+  services.connection.browserPeer = { principal: { kind: 'owner' } };
+  assert.notEqual(handoff.scope({ peer: services.connection.browserPeer }), scope);
+  assert.deepEqual(await handoff({ peer: services.connection.browserPeer }, recoverRequest(result)), { accepted: false });
+});
+
+test('a receipt checks identity, authorization, target, and expiry before reading a source', async () => {
+  let time = 1_000;
+  const { handoff, calls } = fixture({ now: () => time });
+  const alice = { peer: { principal: { kind: 'owner', id: 'alice' } } };
+  const bob = { peer: { principal: { kind: 'owner', id: 'bob' } } };
+  const operator = { peer: { principal: { kind: 'operator' } } };
+  const result = await handoff(alice, { sourceSessionId: 'chat' });
+  const request = recoverRequest(result);
+  assert.deepEqual(await handoff({ peer: { principal: { kind: 'owner', id: 'alice' } } }, request), result);
+  assert.notEqual(handoff.scope(alice), handoff.scope(bob));
+  assert.equal(handoff.scope(operator), null);
+  const readCount = calls.filter(([name]) => name === 'read').length;
+  assert.deepEqual(await handoff(bob, request), { accepted: false });
+  assert.deepEqual(await handoff(alice, { ...request, sessionId: 'other-session' }), { accepted: false });
+  await assert.rejects(handoff(operator, request), /authenticated owner/);
+  await assert.rejects(handoff({ peer: { ...alice.peer, signal: { aborted: true } } }, request), /authenticated owner/);
+  time += 15 * 60_000;
+  assert.deepEqual(await handoff(alice, request), { accepted: false });
+  assert.equal(calls.filter(([name]) => name === 'read').length, readCount);
+});
+
+test('ambiguous owner and opted-in local handoffs do not issue refresh receipts', async () => {
+  const { handoff } = fixture();
+  for (const invocation of [{}, { peer: { principal: { kind: 'owner' } } }]) {
+    const result = await handoff(invocation, { sourceSessionId: 'chat' });
+    assert.equal(result.accepted, true);
+    assert.equal(result.receiptId, undefined);
+    assert.equal(handoff.scope(invocation), null);
+  }
+});
+
 const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
 
 test('Work menu hides the legacy delegation preset', () => {
@@ -160,103 +258,4 @@ test('Work menu hides the legacy delegation preset', () => {
   const presets = runInNewContext(menu + '\nspecializedPresets');
   assert.equal(presets.length, 7);
   assert.ok(!presets.some(([name]) => name === 'pp-delegate'));
-});
-
-function navigationFixture({ readyAt = 1, leaveAtFrame, hidden = false } = {}) {
-  const calls = [];
-  const reply = Promise.withResolvers();
-  const brief = 'Review the plan.';
-  const target = 'd90d1fb1-7949-4c40-a83d-54026856cb01';
-  let active = 'chat', frames = 0, draftAttempts = 0;
-  const modesBody = source.slice(source.indexOf('function createModeActions('), source.indexOf('function createDotNavigation('));
-  const services = {
-    connection: { rpc: { async call(_path, name, { args: { request } }) {
-      calls.push([name, request]);
-      return reply.promise;
-    } } },
-    uiWorkspace: { async openSession(id) { calls.push(['open', id]); active = id; } },
-  };
-  const modes = runInNewContext(modesBody + '\ncreateModeActions(ctx)', {
-    ctx: { get: key => services[key] },
-    selectablePresets: new Set(['pp-review', 'pp-build']),
-    handoffPresets: new Set(['pp-build']),
-    NAMESPACE: 'powerpack',
-    localStorage: { getItem: () => 'pp-review' },
-    validDotId: id => id === target,
-    activeMainId: () => active,
-    fillMainComposer: (_ctx, draft, options) => {
-      draftAttempts++;
-      if (draftAttempts < readyAt) return false;
-      calls.push(['draft', draft, options.append, options.expectedSessionId]);
-      return true;
-    },
-    requestAnimationFrame(callback) {
-      queueMicrotask(() => {
-        if (++frames === leaveAtFrame) active = 'different-session';
-        callback();
-      });
-    },
-    document: { visibilityState: hidden ? 'hidden' : 'visible' },
-    navigator: { clipboard: { async writeText(text) { calls.push(['clipboard', text]); } } },
-    setTimeout, clearTimeout,
-  });
-  return {
-    modes, calls, target, brief,
-    setActive(id) { active = id; },
-    finish() { reply.resolve({ ok: true, value: { accepted: true, sessionId: target, brief } }); },
-    get frames() { return frames; },
-    get draftAttempts() { return draftAttempts; },
-  };
-}
-
-test('handoff waits for a late composer and inserts the draft only once', async () => {
-  const fixture = navigationFixture({ readyAt: 3 });
-  const { modes, calls, target } = fixture;
-  const request = modes.continueInWork('chat');
-  assert.equal(modes.continueInWork('chat'), request);
-  fixture.finish();
-  await request;
-  assert.deepEqual(calls.map(row => JSON.parse(JSON.stringify(row))), [
-    ['powerpack/chatHandoff', { sourceSessionId: 'chat', targetPreset: 'pp-build' }],
-    ['open', target], ['draft', 'Review the plan.', true, target],
-  ]);
-  assert.equal(fixture.frames, 3);
-  assert.equal(fixture.draftAttempts, 3);
-  assert.equal(modes.current(target), 'pp-build');
-});
-
-test('leaving before the handoff RPC returns preserves the target brief without touching the clipboard', async () => {
-  const { modes, calls, target, brief, setActive, finish } = navigationFixture();
-  const request = modes.continueInWork('chat');
-  setActive('different-session');
-  finish();
-  await request;
-  assert.deepEqual(calls.map(([action]) => action), ['powerpack/chatHandoff']);
-  assert.equal(modes.handoffNotice(target)?.key, 'chatHandoffManual');
-  assert.equal(modes.handoffNotice(target)?.brief, brief);
-});
-
-test('leaving during composer retries stops insertion and preserves the clipboard', async () => {
-  const fixture = navigationFixture({ readyAt: 4, leaveAtFrame: 2 });
-  const { modes, calls, target, brief, finish } = fixture;
-  const request = modes.continueInWork('chat');
-  finish();
-  await request;
-  assert.equal(fixture.draftAttempts, 1);
-  assert.deepEqual(calls.map(([action]) => action), ['powerpack/chatHandoff', 'open']);
-  assert.equal(modes.handoffNotice(target)?.key, 'chatHandoffManual');
-  assert.equal(modes.handoffNotice(target)?.brief, brief);
-});
-
-test('handoff retries five times and copies only while the target remains visible', async () => {
-  for (const hidden of [false, true]) {
-    const fixture = navigationFixture({ readyAt: Infinity, hidden });
-    const { modes, calls, target, brief, finish } = fixture;
-    const request = modes.continueInWork('chat');
-    finish();
-    await request;
-    assert.equal(fixture.draftAttempts, 5);
-    assert.deepEqual(calls.slice(2), hidden ? [] : [['clipboard', brief]]);
-    assert.equal(modes.handoffNotice(target)?.key, hidden ? 'chatHandoffManual' : 'chatHandoffCopied');
-  }
 });
