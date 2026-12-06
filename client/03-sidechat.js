@@ -687,9 +687,9 @@ function installStyles() {
 		.pp-dot-recovery-facts > div + div { border-block-start: ${border}; }
 		.pp-dot-recovery-facts dd { margin: 0; color: var(--dsw-alias-label-secondary, currentColor); }
 		.pp-dot-recovery-actions { justify-content: flex-end; padding-block-start: 2px; }
-		.pp-dot-recovery-primary { padding-inline: 14px; font-weight: 580; color: var(--dsw-alias-button-info-label, white);
+		.pp-action-primary { padding-inline: 14px; font-weight: 580; color: var(--dsw-alias-button-info-label, white);
 			background: ${primary}; }
-		.pp-dot-recovery-primary:hover { background: var(--dsw-alias-button-info-fill-hover, ${primary}); }
+		.pp-action-primary:not(:disabled):hover { background: var(--dsw-alias-button-info-fill-hover, ${primary}); }
 		@media (max-width: 600px) {
 			.pp-handoff-trigger, .pp-handoff-action { min-block-size: 44px; }
 			.pp-handoff-card.pp-hud-panel { position: fixed; inset: 65px 12px auto; inline-size: auto; }

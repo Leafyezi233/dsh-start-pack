@@ -281,14 +281,14 @@ function useHandoffScope(snapshot, modes) {
 function HandoffPreview({ sessionId, scope, modes, t, header = false }) {
 	const row = useSyncExternalStore(modes.subscribeHandoff, () => modes.handoffNotice(sessionId, scope));
 	const [open, setOpen] = useState(false), [feedback, setFeedback] = useState('');
-	const container = useRef(null), trigger = useRef(null), excerptPane = useRef(null), restoringFocus = useRef(false);
+	const container = useRef(null), trigger = useRef(null), excerptPane = useRef(null), originalButton = useRef(null), restoringFocus = useRef(false);
 	const panelId = 'pp-handoff-' + sessionId;
 	usePopoverDismiss(open, container, trigger, setOpen);
 	useEffect(() => { setOpen(false); setFeedback(''); restoringFocus.current = false; }, [sessionId, scope]);
 	useEffect(() => {
 		if (open && restoringFocus.current && row?.brief) {
 			restoringFocus.current = false;
-			excerptPane.current?.focus();
+			(excerptPane.current ?? originalButton.current ?? trigger.current)?.focus();
 		}
 	}, [open, row?.brief]);
 	if (!row) return null;
@@ -315,17 +315,18 @@ function HandoffPreview({ sessionId, scope, modes, t, header = false }) {
 		jsxs('button', { ref: trigger, type: 'button', className: 'pp-handoff-trigger', 'aria-expanded': open, 'aria-controls': panelId,
 			'aria-label': t('chatHandoffPreview'), onClick: () => { setFeedback(''); setOpen(!open); },
 			children: [icon('panel'), jsx('span', { children: t('chatHandoffPreview') }),
-				!header && jsx('small', { children: t(row.brief ? 'chatHandoffAvailable' : 'chatHandoffFrom') }), icon('down')] }),
+				!header && jsx('small', { children: t(row.brief ? (row.complete ? 'chatHandoffAvailable' : 'chatHandoffReadOriginal') : 'chatHandoffFrom') }), icon('down')] }),
 		open && jsxs('section', { id: panelId, 'aria-label': t('chatHandoffPreview'),
 			className: header ? 'pp-handoff-card pp-mode-popover pp-hud-panel' : 'pp-handoff-card', children: [
 				stateText && jsx('p', { className: 'pp-handoff-note', children: t(stateText) }),
 				visibleText && jsx('pre', { ref: excerptPane, className: 'pp-handoff-excerpt', tabIndex: 0,
 					'aria-label': t('chatHandoffFrom'), children: visibleText }),
 				jsxs('div', { className: 'pp-handoff-actions', children: [
-					row.brief && jsx('button', { type: 'button', className: 'pp-handoff-action', onClick: () => void copy(), children: t('chatHandoffCopy') }),
-					row.brief && row.sourceSessionId !== sessionId && jsx('button', { type: 'button', className: 'pp-handoff-action',
+					visibleText && jsx('button', { type: 'button', className: 'pp-handoff-action', onClick: () => void copy(), children: t('chatHandoffCopy') }),
+					row.brief && row.sourceSessionId && row.sourceSessionId !== sessionId && jsx('button', { ref: originalButton, type: 'button',
+						className: 'pp-handoff-action' + (row.complete ? '' : ' pp-action-primary'),
 						onClick: () => void navigate(row.sourceSessionId), children: t('chatHandoffOpenSource') }),
-					row.brief && row.sessionId !== sessionId && jsx('button', { type: 'button', className: 'pp-handoff-action',
+					row.brief && row.complete && row.sessionId !== sessionId && jsx('button', { type: 'button', className: 'pp-handoff-action',
 						onClick: () => void navigate(row.sessionId), children: t('chatHandoffOpenWork') }),
 					row.receiptId && !row.brief && jsx('button', { type: 'button', className: 'pp-handoff-action', disabled: row.restoring,
 						onClick: () => { restoringFocus.current = true; void modes.recoverHandoff(row.sessionId, scope); },
@@ -712,7 +713,7 @@ function DotPanel({ dot, t }) {
 	const [creating, setCreating] = useState(false);
 	const [createError, setCreateError] = useState('');
 	const creatingRef = useRef(false);
-	const cancelButton = useRef(null), startButton = useRef(null), returnFocus = useRef(false);
+	const cancelButton = useRef(null), startButton = useRef(null), confirmButton = useRef(null), returnFocus = useRef(false);
 	useEffect(() => {
 		let active = true;
 		void dot.open().catch(error => {
@@ -727,6 +728,9 @@ function DotPanel({ dot, t }) {
 		if (confirm) cancelButton.current?.focus();
 		else if (returnFocus.current) { returnFocus.current = false; startButton.current?.focus(); }
 	}, [confirm]);
+	useEffect(() => {
+		if (confirm && createError && !creating) confirmButton.current?.focus();
+	}, [confirm, createError, creating]);
 	async function recreate() {
 		if (creatingRef.current) return;
 		creatingRef.current = true;
@@ -770,11 +774,12 @@ function DotPanel({ dot, t }) {
 			createError && jsx('p', { className: 'pp-dot-recovery-context', role: 'alert', children: t(createError) }),
 			jsxs('div', { className: 'pp-dot-recovery-actions', children: confirming ? [
 				jsx('button', { type: 'button', className: 'pp-handoff-action', ref: cancelButton, disabled: creating, onClick: cancel, children: t('cancel') }),
-				jsx('button', { type: 'button', className: 'pp-handoff-action pp-dot-recovery-primary', disabled: creating,
-					onClick: () => void recreate(), children: t('dotStartFreshConfirm') }),
+				jsx('button', { type: 'button', className: 'pp-handoff-action pp-action-primary', ref: confirmButton, disabled: creating,
+					'aria-busy': creating, onClick: () => void recreate(),
+					children: t(creating ? 'dotStartFreshCreating' : 'dotStartFreshConfirm') }),
 			] : [
 				jsx('button', { type: 'button', className: 'pp-handoff-action', disabled: creating, onClick: retry, children: t('dotRetry') }),
-				archive && jsx('button', { type: 'button', className: 'pp-handoff-action pp-dot-recovery-primary', ref: startButton,
+				archive && jsx('button', { type: 'button', className: 'pp-handoff-action pp-action-primary', ref: startButton,
 					onClick: () => setConfirm(true), children: t('dotStartFresh') }),
 			] }),
 		] });
