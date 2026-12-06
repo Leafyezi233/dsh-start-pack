@@ -104,6 +104,7 @@ function makeFixture({
     jsxs: (tag, fields) => ({ tag, ...fields }),
     useState(initial) { return [initial === false ? true : initial, () => {}]; },
     useRef() { return {}; },
+    icon(name) { return { tag: 'svg', name }; },
     useEffect() {},
     useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot(); },
   };
@@ -180,17 +181,15 @@ test('leaving the target, a hidden page, and a slow projection only leave an exp
   }
 });
 
-test('does not replace a populated target, copy in the background, or insert incomplete requests', async () => {
-  for (const extra of [{ draftPresent: true }, { createResponse: reply({ complete: false, brief: 'Read the original chat first.' }) }]) {
-    const f = makeFixture(extra);
-    await f.start();
-    assert.deepEqual(f.fills, []);
-    assert.deepEqual(f.copies, []);
-    assert.equal(f.notice(work).manual, true);
-    const buttons = descendants(f.Preview({ sessionId: work, scope, modes: f.modes, t: x => x, header: true }));
-    buttons.find(x => x.children === 'chatHandoffCopy').onClick();
-    assert.equal(f.copies.length, 1);
-  }
+test('does not replace a populated target or copy in the background', async () => {
+  const f = makeFixture({ draftPresent: true });
+  await f.start();
+  assert.deepEqual(f.fills, []);
+  assert.deepEqual(f.copies, []);
+  assert.equal(f.notice(work).manual, true);
+  const buttons = descendants(f.Preview({ sessionId: work, scope, modes: f.modes, t: x => x, header: true }));
+  buttons.find(x => x.children === 'chatHandoffCopy').onClick();
+  assert.equal(f.copies.length, 1);
 });
 
 test('reload offers manual reauthorization without storing text or reinserting the draft', async () => {
@@ -247,4 +246,35 @@ test('legacy and unavailable session storage retain a same-page preview without 
 test('nonblank work session HUD exposes Handoff Preview without requiring tool or watermark activity', () => {
   assert.match(hudSource, /&& !handoffPreview\) return null/);
   assert.match(hudSource, /handoffPreview && jsx\(HandoffPreview, \{ sessionId: scopedSessionId, scope: handoffScope, modes, t, header: true \}\)/);
+});
+
+test('polished preview hides only the visible source identifier, without changing copy or navigation', async () => {
+  const original = 'From read-only Chat: Test\nOriginal session ID: ' + chat + '\n\nDo not deploy.';
+  const f = makeFixture({ createResponse: reply({ brief: original }) });
+  await f.start();
+  const tree = descendants(f.Preview({ sessionId: work, scope, modes: f.modes, t: x => x }));
+  const trigger = tree.find(x => x['aria-label'] === 'chatHandoffPreview' && x.tag === 'button');
+  const panel = tree.find(x => x.tag === 'section');
+  assert.equal(trigger['aria-controls'], panel.id);
+  const excerpt = tree.find(x => x.tag === 'pre');
+  assert.equal(excerpt.children, 'From read-only Chat: Test\n\nDo not deploy.');
+  tree.find(x => x.children === 'chatHandoffCopy').onClick();
+  assert.deepEqual(f.copies, [original]);
+  tree.find(x => x.children === 'chatHandoffOpenSource').onClick();
+  assert.deepEqual(f.navigation, [work, chat]);
+});
+
+test('incomplete handoff offers the original chat as the only primary action', async () => {
+  const f = makeFixture({ createResponse: reply({ complete: false }) });
+  await f.start();
+  const tree = descendants(f.Preview({ sessionId: work, scope, modes: f.modes, t: x => x }));
+  assert.ok(tree.some(x => x.children === 'chatHandoffIncomplete'));
+  assert.ok(tree.some(x => x.children === 'chatHandoffReadOriginal'));
+  assert.equal(tree.some(x => x.tag === 'pre' || x.children === 'chatHandoffCopy'), false);
+  const original = tree.find(x => x.children === 'chatHandoffOpenSource');
+  assert.match(original.className, /\bpp-action-primary\b/);
+  original.onClick();
+  assert.deepEqual(f.navigation, [work, chat]);
+  assert.deepEqual(f.fills, []);
+  assert.deepEqual(f.copies, []);
 });
