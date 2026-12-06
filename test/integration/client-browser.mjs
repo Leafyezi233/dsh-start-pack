@@ -263,6 +263,9 @@ try {
   await chat.click();
   await modeError.waitFor({ state: "hidden" });
   await page.waitForFunction(() => document.querySelector('.pp-mode-dock button[aria-pressed="true"]')?.textContent.includes('Chat'));
+  const heroPlaceholder = composer.locator("[data-composer-placeholder]");
+  await heroPlaceholder.getByText("Ask something", { exact: true }).waitFor();
+  assert.equal(await composerInput.getAttribute("aria-label"), "Ask something");
   const modelTrigger = composer.locator('button[aria-haspopup="menu"][class$="_trigger"]:visible');
   await modelTrigger.waitFor();
   assert.equal(await modelTrigger.evaluate(button => getComputedStyle(button).borderTopWidth), "0px");
@@ -273,6 +276,8 @@ try {
   await page.keyboard.press("Escape");
   await modelMenu.waitFor({ state: "hidden" });
   await dock.getByRole("button", { name: "Work", exact: true }).click();
+  await heroPlaceholder.getByText("Describe what you want to get done", { exact: true }).waitFor();
+  assert.equal(await composerInput.getAttribute("aria-label"), "Describe what you want to get done");
   const workMenu = dock.getByRole("button", { name: /Choose work preset|选择工作预设/ });
   await workMenu.click();
   const popover = dock.locator(".pp-mode-popover");
@@ -307,6 +312,41 @@ try {
   assert.equal(await popover.getByRole("button").filter({ hasText: "pp-review" }).getAttribute("aria-pressed"), "true");
   await chat.click();
   await page.waitForFunction(() => document.querySelector('.pp-mode-dock button[aria-pressed="true"]')?.textContent.includes('Chat'));
+
+  const examples = dock.getByRole("group", { name: "Example prompts" }).getByRole("button");
+  const viewport = page.viewportSize();
+  try {
+    const work = dock.getByRole("button", { name: "Work", exact: true });
+    const measureModes = async () => {
+      const [a, b] = await Promise.all([chat.boundingBox(), work.boundingBox()]);
+      return [a.x, b.x, (a.x + b.x + b.width) / 2];
+    };
+    for (const width of [430, 320]) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.waitForTimeout(380); // The native sidebar can animate when the viewport changes.
+      const before = await measureModes();
+      const card = await composer.boundingBox();
+      assert.ok(Math.abs(before[2] - (card.x + card.width / 2)) <= 1, "Modes should center over the composer");
+      assert.equal(await examples.count(), 3);
+      for (const button of await examples.all()) {
+        assert.equal(await button.isVisible(), true);
+        const rect = await button.boundingBox();
+        assert.ok(rect.height >= 24 && rect.x >= 0 && rect.x + rect.width <= width,
+          "Examples should stay available with a usable hit area in a narrow viewport");
+      }
+      await work.click();
+      await workMenu.waitFor();
+      for (const [i, x] of (await measureModes()).entries()) {
+        assert.ok(Math.abs(x - before[i]) <= 1, "Opening Work must not shift either mode button");
+      }
+      const trigger = await workMenu.boundingBox();
+      assert.ok(trigger.x >= before[1] && trigger.x + trigger.width <= width);
+      await chat.click();
+      await workMenu.waitFor({ state: "hidden" });
+    }
+  } finally {
+    await page.setViewportSize(viewport);
+  }
 
   const suggestion = "Map the project directories and entry points";
   assert.equal(await page.locator(".pp-session-hud").count(), 0);
