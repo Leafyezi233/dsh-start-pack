@@ -50,6 +50,52 @@ test('requestId replay is idempotent even after native removal; changed content 
   const f=hostFixture();f.send();f.agent.inbox.nextStep.length=0;
   assert.deepEqual(f.send(),{accepted:true,mode:'existing'});assert.equal(f.send({text:'different'}).reason,'request-id-conflict');assert.deepEqual(f.calls,['steer']);
 });
+test('a long native log only reads the appended tail and remembers withdrawn request IDs', () => {
+  const f = hostFixture();
+  f.events.unshift(...Array.from({ length: 5100 }, () => ({ type: 'turn/end', data: { turn: 6 } })));
+  const reads = [];
+  Object.defineProperties(f.agent.session, {
+    seq: { get: () => f.events.length },
+    eventAt: { value: index => { reads.push(index); return f.events[index]; } },
+    snapshotEvents: { value: () => assert.fail('native admission must not copy the log') },
+  });
+  assert.deepEqual(f.send(), { accepted: true, mode: 'steer' });
+  assert.ok(reads.length >= 5100);
+  const [admitted] = f.agent.inbox.nextStep.splice(0);
+  const removalAt = f.events.length;
+  f.events.push({ type: 'agent/inbox/spliced', data: { target: 'next-step', start: 0, removedCount: 1, inserted: [] } });
+
+  reads.length = 0;
+  assert.deepEqual(f.send(), { accepted: true, mode: 'existing' });
+  assert.ok(reads.includes(removalAt));
+  assert.ok(reads.length <= 6, `read ${reads.length} events for a single append`);
+  reads.length = 0;
+  assert.deepEqual(f.send({ text: 'changed' }), { accepted: false, reason: 'request-id-conflict' });
+  assert.ok(reads.length <= 4, `read ${reads.length} events without an append`);
+  assert.equal(admitted.source.rpcId, f.base.requestId);
+  assert.deepEqual(f.calls, ['steer']);
+  assert.equal(f.agent.inbox.nextStep.length, 0);
+});
+test('event array truncation and same-length replacement invalidate old Dot admissions', () => {
+  const f = hostFixture();
+  f.events.unshift(...Array.from({ length: 5100 }, () => ({ type: 'turn/end', data: { turn: 6 } })));
+  const initialLength = f.events.length;
+  const message = {
+    source: { kind: 'user', rpcId: f.base.requestId },
+    content: [{ type: 'text', text: f.base.text }],
+  };
+  f.events.push({ type: 'user/message', data: message });
+  assert.deepEqual(f.send(), { accepted: true, mode: 'existing' });
+
+  f.events.length = initialLength;
+  assert.deepEqual(f.send({ text: 'after truncation' }), { accepted: true, mode: 'steer' });
+  f.agent.inbox.nextStep.length = 0;
+  // Retain the first event and length, but replace the old admission at the tail.
+  f.agent.session.events = [...f.events.slice(0, -1), { type: 'agent/inbox/spliced', data: { inserted: [] } }];
+  assert.equal(f.agent.session.events.length, f.events.length);
+  assert.deepEqual(f.send({ text: 'after replacement' }), { accepted: true, mode: 'steer' });
+  assert.deepEqual(f.calls, ['steer', 'steer']);
+});
 test('malformed native send cannot create an inbox occurrence',()=>{
   const f=hostFixture();for(const patch of [{requestId:'bad'},{text:'   '},{turn:undefined},{submittedAt:-1},{text:'x'.repeat(64001)}])assert.equal(f.send(patch).accepted,false);assert.deepEqual(f.calls,[]);
 });
@@ -69,6 +115,25 @@ test('read-only Dot lookup distinguishes the exact inbox occurrence from session
   disk.push({type:'user/message',data:message});
   assert.equal(dotDeliveryStatus(requestId, disk).status, 'recorded');
   assert.deepEqual(f.calls,['steer']);
+});
+test('recorded Dot delivery outranks both inbox stages, with newest records checked first', () => {
+  const requestId = randomUUID();
+  const message = { source: { kind: 'user', rpcId: requestId } };
+  const inbox = { nextStep: [message], nextTurn: [message] };
+  const history = Array.from({ length: 5100 }, () => ({ type: 'turn/end' }));
+  const events = [...history, { type: 'user/message', data: message }];
+  const tailFirst = new Proxy(events, {
+    get(target, key, receiver) {
+      assert.notEqual(key, '0', 'newest recorded receipt should return before reading the prefix');
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  assert.deepEqual(dotDeliveryStatus(requestId, tailFirst, inbox), { status: 'recorded' });
+  assert.deepEqual(dotDeliveryStatus(requestId, history, inbox), { status: 'steering' });
+  inbox.nextStep.length = 0;
+  assert.deepEqual(dotDeliveryStatus(requestId, history, inbox), { status: 'queued' });
+  inbox.nextTurn.length = 0;
+  assert.deepEqual(dotDeliveryStatus(requestId, history, inbox), { status: 'unconfirmed' });
 });
 test('stop and queue operations also reject replaced instance identity',async()=>{
   const f=hostFixture();await assert.rejects(dotTurnAction({agent:f.agent,controller:{cancel:()=>assert.fail('not allowed')},current:()=>true,instanceId:f.instanceId,request:{sessionId:'dot',instanceId:'old',turn:7,action:'stopTurn'}}),/binding changed/);
