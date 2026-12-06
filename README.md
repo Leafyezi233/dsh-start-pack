@@ -173,6 +173,12 @@ PowerPack bundles `dsh-impeccable`, a text-only DSH adaptation of Impeccable Cri
 
 评审时让助手加载 `dsh-impeccable` 并用 critique；确认要细修后再用 polish。插件只打包说明，不装上游程序，也不会更改界面主题。来源和许可见 [Skill 署名](skills/dsh-impeccable/NOTICE.md)。
 
+## Optional 3D modeling / 可选 3D 建模
+
+让助手加载 `dsh-forma-modeling`，例如「做一块 60 × 30 × 6 mm 的板，两孔直径 5 mm、中心距 36 mm，给我预览和 STL」。适合简单零件和道具；支持可编辑源码、PNG 预览、GLB 或 STL，不是角色动画工具。
+
+PowerPack only bundles the [3D modeling skill](skills/dsh-forma-modeling/SKILL.md), not the Forma engine. Install the [pinned CLI separately](skills/dsh-forma-modeling/references/cli.md) if you want to use it. Installing PowerPack does not install Forma, start an MCP server, or add a new UI control. To verify the example and its 36 mm → 44 mm modification, run `node test/integration/forma-cli.mjs /path/to/forma-3d/bin/forma.mjs`.
+
 ## Acknowledgments / 致谢
 
 Thanks to [OpenAI Codex](https://openai.com/codex/), [Anthropic Claude](https://www.anthropic.com/claude), and Gemini via [Google Antigravity](https://antigravity.google/) for assisting with the development of DSH Powerpack.

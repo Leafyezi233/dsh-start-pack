@@ -7,7 +7,7 @@ import { parse } from 'yaml';
 const skillRoot = new URL('../skills/', import.meta.url);
 const tokenizer = 'deepseek-v3.2';
 const tokenOptions = { addSpecialTokens: false };
-const skillNames = ['context-cache-hygiene','dsh-bundle-packaging','dsh-impeccable','project-memory-handoff','ptc-run-code-patterns','sandbox-permission-guide','self-audit-gate','swarm-orchestration'];
+const skillNames = ['context-cache-hygiene','dsh-bundle-packaging','dsh-forma-modeling','dsh-impeccable','project-memory-handoff','ptc-run-code-patterns','sandbox-permission-guide','self-audit-gate','swarm-orchestration'];
 
 test('all specialized bundled skills have valid frontmatter and fit the content budgets', async (t) => {
   const entries = await readdir(skillRoot, { withFileTypes: true });
