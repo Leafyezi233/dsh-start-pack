@@ -1,0 +1,4 @@
+units("mm")
+plate = box(60, 30, 6)
+  | cut(cyl(2.5, 10), at=[(-18,0,0), (18,0,0)])
+section(plate, 0)

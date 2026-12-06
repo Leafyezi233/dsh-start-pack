@@ -139,7 +139,12 @@ try {
   const editFixture = join(cwd, 'file.txt');
   await writeFile(editFixture, 'first value');
   const bundled = (await root.skills.list({ cwd })).filter(({ provider }) => provider === 'powerpack-bundled');
-  assert.equal(bundled.length, 8);
+  assert.equal(bundled.length, 9);
+  assert.ok(bundled.some(({ name }) => name === 'dsh-forma-modeling'));
+  const formaSkill = await root.skills.get('dsh-forma-modeling', { cwd });
+  assert.equal(formaSkill?.provider, 'powerpack-bundled');
+  assert.match(formaSkill.content, /references\/cli\.md/);
+  assert.match(await readFile(join(dirname(formaSkill.path), 'references', 'cli.md'), 'utf8'), /forma-3d@0\.4\.5/);
   const skill = await root.skills.get('dsh-bundle-packaging', { cwd });
   assert.equal(skill?.name, 'dsh-bundle-packaging');
   const designSkill = await root.skills.get('dsh-impeccable', { cwd });
@@ -151,7 +156,7 @@ try {
     assert.match(designSkill.content, new RegExp(`references/${mode}\\.md`));
     assert.match(await readFile(join(skillDir, 'references', `${mode}.md`), 'utf8'), new RegExp(`^# ${mode}`, 'i'));
   }
-  console.log('PowerPack skill catalog: loaded dsh-impeccable and both local playbooks');
+  console.log('PowerPack skill catalog: loaded dsh-forma-modeling and dsh-impeccable with their references');
 
   console.log('SideChat native RPC ' + await verifySideChatRpc(root, fromHost, cwd));
   const dotRow = await root.agentPresets.resolve('pp-dot');
@@ -351,7 +356,7 @@ try {
   const status = await root.get('powerpack').status();
   assert.equal(status.headerWatermarkHud, 'warn-only');
   assert.equal(status.compaction, biliActive ? 'active' : fallback ? 'native' : 'billion-required');
-  assert.equal(status.skillCount, 8);
+  assert.equal(status.skillCount, bundled.length);
   assert.equal(status.audit.counts.fs_guard, 1);
   assert.ok(status.audit.recent.every((event) => Object.keys(event).every(
     (key) => ['type', 'timestamp', 'tool'].includes(key),
