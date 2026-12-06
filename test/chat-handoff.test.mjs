@@ -89,6 +89,28 @@ test('chat handoff carries a newer human correction despite a terse reply', asyn
   assert.ok(result.brief.length <= 1000);
 });
 
+test('chat handoff keeps a long multiline request and its final restriction in the draft', async () => {
+  const { handoff, source } = fixture();
+  const request = '请按下面清单调整导出页：\n' + '  - 保持默认选项。\n'.repeat(45) +
+    'token=sensitive-long-request\n最后，只加 JSON，不能加 CSV，也不要部署。';
+  source.session.events.push(text('user/message', request, 'user'), text('assistant/message', '明白。'));
+  const { brief } = await handoff(owner, { sourceSessionId: 'chat' });
+  assert.ok(request.length > 300);
+  assert.ok(brief.includes(request.replace('sensitive-long-request', '[REDACTED]')));
+  assert.doesNotMatch(brief, /sensitive-long-request/);
+});
+
+test('chat handoff names the source rather than passing a partial oversized request as complete', async () => {
+  const { handoff, source } = fixture();
+  const large = '𐐀'.repeat(2049);
+  assert.ok(large.length < 8192 && Buffer.byteLength(large) > 8192);
+  source.session.events.push(text('user/message', large + '\nDo not deploy.', 'user'));
+  const { brief } = await handoff(owner, { sourceSessionId: 'chat' });
+  assert.match(brief, /Current chat title/);
+  assert.match(brief, /Latest request not copied .* original Chat \(session ID: chat\).*full request/);
+  assert.doesNotMatch(brief, /𐐀|Do not deploy|Earlier goal|Chat findings/);
+});
+
 test('disabling SideChat leaves Chat handoff available to an owner or opted-in local peer', async () => {
   const { handoff, sideChatAccess } = fixture({ sideChatEnabled: false });
   const operator = { peer: { principal: { kind: 'operator' } } };
