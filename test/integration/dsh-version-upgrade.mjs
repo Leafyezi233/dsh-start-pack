@@ -102,6 +102,7 @@ if (process.argv[2] !== '--phase') {
         assert.match(blocked.error.message, /turn\/start does not open the expected turn/);
         if (request.action === 'open') assert.equal(blocked.error.code, 'powerpack/dot-archive-incompatible');
       }
+      let freshId;
       if (browserPrefix) {
         const { chromium } = createRequire(join(browserPrefix, 'package.json'))('playwright-core');
         const browser = await chromium.launch({ executablePath: chromiumPath });
@@ -122,12 +123,37 @@ if (process.argv[2] !== '--phase') {
           }
           await page.getByRole('alert').filter({ hasText: 'This version cannot open the existing Assistant archive.' }).waitFor();
           assert.equal(await page.getByText('Dot needs an authenticated owner.', { exact: false }).count(), 0);
+          const startFresh = page.getByRole('button', { name: 'Start fresh Assistant (keep memory)', exact: true });
+          const confirm = page.getByRole('button', { name: 'Confirm new Assistant chat', exact: true });
+          await startFresh.click();
+          await confirm.waitFor();
+          assert.equal((await dot({ action: 'binding' })).dotSessionId, dotSessionId);
+          await page.getByRole('button', { name: 'Cancel', exact: true }).click();
+          assert.equal(await confirm.count(), 0);
+          await startFresh.click();
+          await confirm.click();
+          for (let attempt = 0; attempt < 150; attempt++) {
+            freshId = (await dot({ action: 'binding' })).dotSessionId;
+            if (freshId !== dotSessionId) break;
+            await sleep(40);
+          }
+          assert.notEqual(freshId, dotSessionId);
+          await page.locator(`[data-conversation-session="${freshId}"]`).waitFor();
         } finally { await browser.close(); }
+      } else {
+        const result = await dot({ action: 'recreateIncompatible' });
+        assert.equal(result.recreated, true);
+        freshId = result.dotSessionId;
       }
+      assert.notEqual(freshId, dotSessionId);
       assert.equal(await readFile(bindingPath, 'utf8'), before);
+      const replacement = JSON.parse(await readFile(join(dirname(bindingPath), 'replacement-' + dotSessionId + '.json'), 'utf8'));
+      assert.equal(replacement.dotSessionId, freshId);
       assert.equal((await dot({ action: 'memory' })).memory, memory);
       assert.equal(ctx.agents.get(dotSessionId), undefined);
-      console.log('PASS old zero-turn archive fails closed without replacing the assistant or its saved memory');
+      assert.equal((await dot({ action: 'open' })).dotSessionId, freshId);
+      assert.equal((await dot({ action: 'recreateIncompatible' })).recreated, false);
+      console.log('PASS old zero-turn archive fails closed, then explicit replacement preserves the archive binding and memory');
       process.exit(0);
     }
     assert.equal((await dot({ action: 'deliveryStatus', sessionId: dotSessionId, requestId: messageId })).status, 'recorded');

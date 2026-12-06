@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDotConcierge, createNativeDot } from '../lib/dot-concierge.js';
@@ -90,6 +90,57 @@ test('Chat pins the native read-only sandbox and limits tools to reads', async (
 	agent.session.append('sandbox/mode', { mode: 'workspace-write' });
 	await listeners.get('agent/pre-step')({ agent }, () => undefined);
 	assert.equal(sandbox.resolve({ session: agent.session }).mode, 'read-only');
+});
+
+test('old Dot archives require explicit replacement and retain their original binding and memory', async t => {
+	const directory = await mkdtemp(join(tmpdir(), 'dot-incompatible-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const oldId = randomUUID();
+	const original = JSON.stringify({ dotSessionId: oldId }) + '\n';
+	const memory = 'Retain these long-term notes.';
+	const state = join(directory, 'state.json');
+	await writeFile(state, original);
+	await writeFile(join(directory, 'memory.md'), memory);
+	const nativeSessions = new Map();
+	let oldError = new Error('turn/start does not open the expected turn');
+	class RemoteError extends Error {
+		constructor(code, message) { super(message); this.code = code; }
+	}
+	const services = {
+		sessionController: {
+			async inspect(id) {
+				if (id === oldId) throw oldError;
+				if (!nativeSessions.has(id)) throw Object.assign(new Error('not found'), { code: 'session/not-found' });
+				return nativeSessions.get(id);
+			},
+			async create({ sessionId, agentPreset }) {
+				nativeSessions.set(sessionId, { meta: { cwd: directory, agentPreset }, events: [{ type: 'turn/start', data: { turn: 1 } }] });
+				return { sessionId, agentPreset };
+			},
+		},
+		workspaceRegistry: { async create(path) { return { id: 'work', path }; } },
+	};
+	const dot = await createNativeDot({ get: key => services[key] }, { directory, RemoteError });
+	const call = (action, kind = 'owner') => dot.remote({ peer: { principal: { kind } } }, { action });
+	await assert.rejects(call('open'), { code: 'powerpack/dot-archive-incompatible' });
+	await assert.rejects(call('recreateIncompatible', 'operator'), { code: 'powerpack/dot-owner-required' });
+	assert.equal(await readFile(state, 'utf8'), original);
+	assert.equal(nativeSessions.size, 0);
+	const incompatible = oldError;
+	oldError = new Error('Archive I/O failed');
+	await assert.rejects(call('recreateIncompatible'), /Archive I\/O failed/);
+	oldError = incompatible;
+	const [created, concurrent] = await Promise.all([call('recreateIncompatible'), call('recreateIncompatible')]);
+	assert.equal(created.recreated, true);
+	assert.equal(concurrent.recreated, false);
+	assert.equal(created.dotSessionId, concurrent.dotSessionId);
+	assert.notEqual(created.dotSessionId, oldId);
+	assert.equal(JSON.parse(await readFile(join(directory, 'replacement-' + oldId + '.json'), 'utf8')).dotSessionId, created.dotSessionId);
+	assert.equal(await readFile(state, 'utf8'), original);
+	assert.equal(await readFile(join(directory, 'memory.md'), 'utf8'), memory);
+	assert.equal(nativeSessions.size, 1);
+	assert.equal((await call('open')).dotSessionId, created.dotSessionId);
+	assert.equal((await call('recreateIncompatible')).recreated, false);
 });
 
 test('Dot opens once across instances, survives restart and replaces deleted sessions without losing memory', async (t) => {

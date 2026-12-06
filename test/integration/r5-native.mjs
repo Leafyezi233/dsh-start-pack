@@ -589,6 +589,24 @@ if (playwrightPrefix) {
     'Dot restored and saved the native Chat view');
    console.log(`PASS DSH Web ${version} Dot: an existing Trajectory preference recovers to Chat with the existing header`);
   }
+  const readOnlyChat = await nativeSessions.create({ sessionId: randomUUID(), workspaceId: workspace.id, agentPreset: 'pp-chat' });
+  await nativeSessions.rename({ sessionId: readOnlyChat.sessionId, title: 'Handoff source' });
+  const handoffQuestion = 'Use this Chat finding in the next Work draft.';
+  seed(readOnlyChat.sessionId, handoffQuestion);
+  await until(() => root.agents.get(readOnlyChat.sessionId).session.ownEvents().some(event => event.type === 'assistant/message'),
+   'read-only Chat fixture records its answer');
+  await page.locator(`[data-row-key="session:${readOnlyChat.sessionId}"]`).click();
+  const continueInWork = page.getByRole('button', { name: 'Continue in Work', exact: true });
+  await continueInWork.click();
+  const workDock = page.locator('.pp-mode-dock[data-pp-ui-mode="work"]');
+  await workDock.waitFor();
+  await until(async () => (await composer.innerText()).includes(handoffQuestion), 'chat handoff draft is inserted');
+  const workId = await page.locator('[data-conversation-content]:visible').getAttribute('data-conversation-session');
+  assert.notEqual(workId, readOnlyChat.sessionId);
+  const workSession = root.agents.get(workId).session;
+  assert.equal(workSession.header.cwd, cwd);
+  assert(!workSession.ownEvents().some(event => ['turn/start', 'user/message'].includes(event.type)), 'handoff stays an unsent draft');
+  console.log(`PASS DSH Web ${version} Chat handoff: work opens in the same workspace with an unsent draft`);
   assert.deepEqual(pageErrors, []);
   console.log(`PASS DSH Web ${version} Dot: B admitted first, A timed out, read-only ID lookup, one occurrence each, A/B visual order through reload`);
  } catch (error) {
