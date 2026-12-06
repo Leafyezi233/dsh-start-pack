@@ -4,6 +4,143 @@ import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 import {setImmediate as tick} from 'node:timers/promises';
 const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+const schedulerSource = source.slice(source.indexOf('function createFrameScheduler('), source.indexOf('function installStyles('));
+
+function animationFrames() {
+  const pending = new Map();
+  let id = 0;
+  return {
+    pending,
+    win: {
+      requestAnimationFrame(fn) { pending.set(++id, fn); return id; },
+      cancelAnimationFrame(id) { pending.delete(id); },
+    },
+    flush() {
+      const callbacks = [...pending.values()];
+      pending.clear();
+      for (const callback of callbacks) callback();
+    },
+  };
+}
+
+test('frame scheduler coalesces a burst and cancels pending callbacks on disposal', () => {
+  const createFrameScheduler = runInNewContext(schedulerSource + '\ncreateFrameScheduler');
+  const frames = animationFrames();
+  let calls = 0;
+  const scheduler = createFrameScheduler(frames.win, () => calls++);
+  scheduler.schedule();
+  scheduler.schedule();
+  assert.equal(frames.pending.size, 1);
+  frames.flush();
+  assert.equal(calls, 1);
+
+  scheduler.schedule();
+  const late = [...frames.pending.values()][0];
+  scheduler.cancel();
+  assert.equal(frames.pending.size, 0);
+  late();
+  scheduler.schedule();
+  frames.flush();
+  assert.equal(calls, 1);
+});
+
+test('frame scheduler coalesces microtasks and skips callbacks after disposal', () => {
+  const tasks = [];
+  const createFrameScheduler = runInNewContext(schedulerSource + '\ncreateFrameScheduler', { queueMicrotask: fn => tasks.push(fn) });
+  let calls = 0;
+  const scheduler = createFrameScheduler(undefined, () => calls++);
+  scheduler.schedule();
+  scheduler.schedule();
+  assert.equal(tasks.length, 1);
+  tasks.shift()();
+  assert.equal(calls, 1);
+  scheduler.schedule();
+  scheduler.cancel();
+  tasks.shift()();
+  assert.equal(calls, 1);
+});
+
+test('hero placeholder narrows its scope, discards its own writes and restores detached and current inputs', () => {
+  const original = 'Native prompt', replacement = 'Chat prompt';
+  const tasks = [];
+  let observer;
+  class MutationObserver {
+    targets = new Map();
+    records = [];
+    drained = 0;
+    constructor(callback) { this.callback = callback; observer = this; }
+    observe(node, options) { this.targets.set(node, options); }
+    disconnect() { this.targets.clear(); this.records = []; }
+    takeRecords() {
+      const records = this.records.splice(0);
+      this.drained += records.length;
+      return records;
+    }
+    deliver() {
+      if (this.records.length) this.callback(this.records.splice(0));
+    }
+  }
+  function composer() {
+    const attributes = new Map([['aria-label', original], ['data-placeholder', original]]);
+    let value = original;
+    const editor = {
+      getAttribute: key => attributes.get(key),
+      setAttribute(key, value) { attributes.set(key, value); observer.records.push({ type: 'attributes' }); },
+    };
+    const text = {
+      nodeType: 3,
+      get data() { return value; },
+      set data(next) { value = next; observer.records.push({ type: 'characterData' }); },
+    };
+    const hint = { childNodes: [text], firstChild: text };
+    const card = { querySelector: selector => selector === '[data-composer-placeholder]' ? hint : editor };
+    return { bar: { querySelector: () => card }, editor, text };
+  }
+  const first = composer();
+  let currentBar = null;
+  const hero = { querySelector: () => currentBar };
+  const placeholderSource = source.slice(source.indexOf('function adaptHeroPlaceholder('), source.indexOf('function BlankModes('));
+  const adapt = runInNewContext(schedulerSource + '\n' + placeholderSource + '\nadaptHeroPlaceholder', {
+    MutationObserver, queueMicrotask: fn => tasks.push(fn),
+  });
+  const dispose = adapt(hero, original, replacement);
+  assert.equal(observer.targets.get(hero).subtree, true, 'deep fallback while the composer bar is missing');
+
+  currentBar = first.bar;
+  observer.records.push({ type: 'childList' });
+  observer.deliver();
+  observer.records.push({ type: 'childList' });
+  observer.deliver();
+  assert.equal(tasks.length, 1);
+  tasks.shift()();
+  assert.equal(observer.targets.get(hero).subtree, undefined, 'only direct children are watched outside the bar');
+  assert.equal(observer.targets.get(first.bar).subtree, true);
+  assert.equal(first.editor.getAttribute('aria-label'), replacement);
+  assert.equal(first.text.data, replacement);
+  assert.equal(observer.drained, 2, 'ARIA and text writes are taken before observer delivery');
+  observer.deliver();
+  assert.equal(tasks.length, 0);
+
+  const second = composer();
+  currentBar = second.bar;
+  observer.records.push({ type: 'childList' });
+  observer.deliver();
+  tasks.shift()();
+  assert.equal(observer.targets.has(first.bar), false);
+  assert.equal(first.editor.getAttribute('aria-label'), original);
+  assert.equal(first.text.data, original);
+  assert.equal(second.editor.getAttribute('aria-label'), replacement);
+  assert.equal(second.text.data, replacement);
+
+  observer.records.push({ type: 'childList' });
+  observer.deliver();
+  dispose();
+  tasks.shift()();
+  assert.equal(observer.targets.size, 0);
+  assert.equal(second.editor.getAttribute('aria-label'), original);
+  assert.equal(second.text.data, original);
+});
+
 function fixture(routes = {}) {
   const calls=[],timers=new Map(); let next=0;
   const body=source.slice(source.indexOf('function createSideChatStore(ctx)'),source.indexOf('const cardStyle ='));
