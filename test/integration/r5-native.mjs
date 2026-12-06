@@ -159,7 +159,8 @@ if (playwrightPrefix) {
    if (['powerpack/sidechatResolve', 'powerpack/sidechatPoll'].includes(method) && response.ok()) idleRefreshes++;
    if (method !== 'powerpack/status') return;
    const result = (await response.json().catch(() => ({}))).result;
-   webStatus = { ok: result?.ok, sideChat: result?.value?.capabilities?.sideChat, auth: result?.value?.sideChatAuth?.mode,
+   webStatus = { ok: result?.ok, sideChat: result?.value?.capabilities?.sideChat,
+    chatHandoff: result?.value?.capabilities?.chatHandoff, auth: result?.value?.sideChatAuth?.mode,
     sessions: result?.value?.sessions?.map(row => row.id), error: result?.error?.code };
   });
   await page.route(/\/api(?:\/|$)/, async route => {
@@ -409,7 +410,9 @@ if (playwrightPrefix) {
   await hint.filter({ hasText: 'Example copied.' }).waitFor();
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), example);
   assert.equal(await readDraft(), originalDraft);
-  await blankEditor.clear();
+  await blankEditor.press('ControlOrMeta+a');
+  await blankEditor.press('Backspace');
+  await until(async () => !(await readDraft()).trim(), 'native editor clears the draft');
   await shortcut.click();
   await hint.waitFor({ state: 'hidden' });
   assert.equal(await readDraft(), example);
@@ -595,18 +598,25 @@ if (playwrightPrefix) {
   seed(readOnlyChat.sessionId, handoffQuestion);
   await until(() => root.agents.get(readOnlyChat.sessionId).session.ownEvents().some(event => event.type === 'assistant/message'),
    'read-only Chat fixture records its answer');
-  await page.locator(`[data-row-key="session:${readOnlyChat.sessionId}"]`).click();
-  const continueInWork = page.getByRole('button', { name: 'Continue in Work', exact: true });
-  await continueInWork.click();
-  const workDock = page.locator('.pp-mode-dock[data-pp-ui-mode="work"]');
-  await workDock.waitFor();
-  await until(async () => (await composer.innerText()).includes(handoffQuestion), 'chat handoff draft is inserted');
-  const workId = await page.locator('[data-conversation-content]:visible').getAttribute('data-conversation-session');
-  assert.notEqual(workId, readOnlyChat.sessionId);
-  const workSession = root.agents.get(workId).session;
-  assert.equal(workSession.header.cwd, cwd);
-  assert(!workSession.ownEvents().some(event => ['turn/start', 'user/message'].includes(event.type)), 'handoff stays an unsent draft');
-  console.log(`PASS DSH Web ${version} Chat handoff: work opens in the same workspace with an unsent draft`);
+  const setSideChat = value => root.get('settings').mutate('powerpack', [{ op: 'set', path: ['features', 'sideChat'], value }]);
+  await setSideChat(false);
+  try {
+   await page.locator(`[data-row-key="session:${readOnlyChat.sessionId}"]`).click();
+   await until(() => webStatus?.auth === 'disabled' && webStatus.chatHandoff === true,
+    'the browser sees handoff authorization with SideChat disabled');
+   await page.getByRole('button', { name: 'Continue in Work', exact: true }).click();
+   const workDock = page.locator('.pp-mode-dock[data-pp-ui-mode="work"]');
+   await workDock.waitFor();
+   await until(async () => (await composer.innerText()).includes(handoffQuestion), 'chat handoff draft is inserted');
+   const workId = await page.locator('[data-conversation-content]:visible').getAttribute('data-conversation-session');
+   assert.notEqual(workId, readOnlyChat.sessionId);
+   const workSession = root.agents.get(workId).session;
+   assert.equal(workSession.header.cwd, cwd);
+   assert(!workSession.ownEvents().some(event => ['turn/start', 'user/message'].includes(event.type)), 'handoff stays an unsent draft');
+   console.log(`PASS DSH Web ${version} Chat handoff with SideChat disabled: same workspace and unsent draft`);
+  } finally {
+   await setSideChat(true);
+  }
   assert.deepEqual(pageErrors, []);
   console.log(`PASS DSH Web ${version} Dot: B admitted first, A timed out, read-only ID lookup, one occurrence each, A/B visual order through reload`);
  } catch (error) {

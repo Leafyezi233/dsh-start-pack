@@ -531,8 +531,7 @@ function ActiveHud({ scopedSessionId, preset, status, t, fillComposer, modes }) 
 		(value?.hudSession?.id === scopedSessionId ? value.hudSession : null);
 	const selectedPreset = session?.preset ?? preset;
 	const readonly = readonlyPresets.has(selectedPreset);
-	const canHandoff = selectedPreset === 'pp-chat' && Boolean(value?.sessions) &&
-		['native-owner', 'legacy-local-opt-in'].includes(value?.sideChatAuth?.mode);
+	const canHandoff = selectedPreset === 'pp-chat' && value?.capabilities?.chatHandoff === true;
 	const context = session?.context;
 	const ratio = context?.ratio;
 	const warn = context?.warnRatio ?? 0.75;

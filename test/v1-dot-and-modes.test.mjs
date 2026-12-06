@@ -92,6 +92,35 @@ test('Chat pins the native read-only sandbox and limits tools to reads', async (
 	assert.equal(sandbox.resolve({ session: agent.session }).mode, 'read-only');
 });
 
+test('explicit recovery prepares the existing confirmed Dot when its native session is unfinished', async t => {
+	const directory = await mkdtemp(join(tmpdir(), 'dot-confirmed-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const dotSessionId = randomUUID();
+	const statePath = join(directory, 'state.json');
+	const original = JSON.stringify({ dotSessionId });
+	await writeFile(statePath, original);
+	let needsPreparation = true, preparations = 0;
+	const dot = createDotConcierge({
+		directory,
+		async inspect(id) {
+			assert.equal(id, dotSessionId);
+			return { cwd: directory, needsPreparation };
+		},
+		create() { assert.fail('existing Dot must retain its native identity'); },
+		async prepare(id, cwd) {
+			assert.equal(id, dotSessionId);
+			assert.equal(cwd, directory);
+			preparations++;
+			needsPreparation = false;
+		},
+	});
+	const expected = { dotSessionId, cwd: directory, recreated: false };
+	assert.deepEqual(await dot.recreateIncompatible({}, () => false), expected);
+	assert.deepEqual(await dot.recreateIncompatible({}, () => false), expected);
+	assert.equal(preparations, 1);
+	assert.equal(await readFile(statePath, 'utf8'), original);
+});
+
 test('old Dot archives require explicit replacement and retain their original binding and memory', async t => {
 	const directory = await mkdtemp(join(tmpdir(), 'dot-incompatible-'));
 	t.after(() => rm(directory, { recursive: true, force: true }));

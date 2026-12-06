@@ -193,6 +193,12 @@ test('a failed dispatch or reassignment cannot discard a task with prior file ed
   runtime.abandonSpawn(runtime.reserveSpawn(exec));
   await assert.rejects(runtime.board(agent, { action: 'drop', taskId: 'writer' }), /modified files/);
   assert.equal(runtime.swarm.snapshotFor('root').leases.length, 0);
+  const saved = runtime.swarm.journal('root');
+  const restored = createSwarmRuntime();
+  assert.equal(restored.restore('root', cwd, saved), true);
+  assert.throws(() => restored.drop('root', { taskId: 'writer' }), /modified files/);
+  saved.tasks[0].hasModifiedFiles = 'false';
+  assert.throws(() => createSwarmRuntime().restore('root', cwd, saved), /invalid persisted task/);
 });
 
 test('unresolved write evidence survives cancellation, reassignment and persisted restore', async t => {

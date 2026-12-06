@@ -11,7 +11,7 @@ const cwd = resolve('fixture-workspace');
 const text = (type, value, source) => ({
   type, data: { content: [{ type: 'text', text: value }], ...(source && { source: { kind: source } }) },
 });
-function fixture() {
+function fixture({ sideChatEnabled = true } = {}) {
   const calls = [];
   const source = {
     session: {
@@ -41,9 +41,14 @@ function fixture() {
     feature: key => key === 'crossSession',
     async checkpoint(agent) { calls.push(['checkpoint', agent.session.id]); },
   };
-  const access = invocation => resolveSideChatAccess(invocation, { allowLegacy: true, webServer: { host: '127.0.0.1' } });
-  const handoff = createChatHandoff({ get: key => services[key] }, runtime, { access }, { boundId: () => 'dot' });
-  return { handoff, calls, services, source };
+  const accessOptions = { allowLegacy: true, webServer: { host: '127.0.0.1' } };
+  const sideChatAccess = invocation => resolveSideChatAccess(invocation, { ...accessOptions, sideChatEnabled });
+  const dot = {
+    access: invocation => resolveSideChatAccess(invocation, accessOptions),
+    boundId: () => 'dot',
+  };
+  const handoff = createChatHandoff({ get: key => services[key] }, runtime, dot);
+  return { handoff, calls, services, source, sideChatAccess };
 }
 
 test('chat handoff fences authority and source before opening a blank Work conversation', async () => {
@@ -84,6 +89,16 @@ test('chat handoff carries a newer human correction despite a terse reply', asyn
   assert.ok(result.brief.length <= 1000);
 });
 
+test('disabling SideChat leaves Chat handoff available to an owner or opted-in local peer', async () => {
+  const { handoff, sideChatAccess } = fixture({ sideChatEnabled: false });
+  const operator = { peer: { principal: { kind: 'operator' } } };
+  const request = { sourceSessionId: 'chat' };
+  assert.equal(sideChatAccess(owner).mode, 'disabled');
+  assert.equal((await handoff(owner, request)).accepted, true);
+  assert.equal((await handoff({}, request)).accepted, true);
+  await assert.rejects(handoff(operator, request), /authenticated owner/);
+});
+
 test('chat handoff does not present an earlier reply as a response to an unanswered correction', async () => {
   const { handoff, source } = fixture();
   source.session.events.push(text('user/message', 'Use JSON only, no CSV.', 'user'));
@@ -116,22 +131,28 @@ test('chat handoff can prepare and attach an empty session on the compatibility 
   ]);
 });
 
-test('Work menu hides the legacy delegation preset and handoff navigation inserts a draft once', async () => {
-  const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
+
+test('Work menu hides the legacy delegation preset', () => {
   const menu = source.slice(source.indexOf('const specializedPresets ='), source.indexOf('const loading ='));
   const presets = runInNewContext(menu + '\nspecializedPresets');
   assert.equal(presets.length, 7);
   assert.ok(!presets.some(([name]) => name === 'pp-delegate'));
+});
 
+function navigationFixture({ readyAt = 1, leaveAtFrame, hidden = false } = {}) {
   const calls = [];
+  const reply = Promise.withResolvers();
+  const brief = 'Review the plan.';
   const target = 'd90d1fb1-7949-4c40-a83d-54026856cb01';
+  let active = 'chat', frames = 0, draftAttempts = 0;
   const modesBody = source.slice(source.indexOf('function createModeActions('), source.indexOf('function createDotNavigation('));
   const services = {
     connection: { rpc: { async call(_path, name, { args: { request } }) {
       calls.push([name, request]);
-      return { ok: true, value: { accepted: true, sessionId: target, brief: 'Review the plan.' } };
+      return reply.promise;
     } } },
-    uiWorkspace: { async openSession(id) { calls.push(['open', id]); } },
+    uiWorkspace: { async openSession(id) { calls.push(['open', id]); active = id; } },
   };
   const modes = runInNewContext(modesBody + '\ncreateModeActions(ctx)', {
     ctx: { get: key => services[key] },
@@ -140,19 +161,80 @@ test('Work menu hides the legacy delegation preset and handoff navigation insert
     NAMESPACE: 'powerpack',
     localStorage: { getItem: () => 'pp-review' },
     validDotId: id => id === target,
-    activeMainId: () => 'chat',
-    fillMainComposer: (_ctx, brief, options) => {
-      calls.push(['draft', brief, options.append, options.expectedSessionId]);
+    activeMainId: () => active,
+    fillMainComposer: (_ctx, draft, options) => {
+      draftAttempts++;
+      if (draftAttempts < readyAt) return false;
+      calls.push(['draft', draft, options.append, options.expectedSessionId]);
       return true;
     },
-    queueMicrotask,
+    requestAnimationFrame(callback) {
+      queueMicrotask(() => {
+        if (++frames === leaveAtFrame) active = 'different-session';
+        callback();
+      });
+    },
+    document: { visibilityState: hidden ? 'hidden' : 'visible' },
+    navigator: { clipboard: { async writeText(text) { calls.push(['clipboard', text]); } } },
+    setTimeout, clearTimeout,
   });
+  return {
+    modes, calls, target, brief,
+    setActive(id) { active = id; },
+    finish() { reply.resolve({ ok: true, value: { accepted: true, sessionId: target, brief } }); },
+    get frames() { return frames; },
+    get draftAttempts() { return draftAttempts; },
+  };
+}
+
+test('handoff waits for a late composer and inserts the draft only once', async () => {
+  const fixture = navigationFixture({ readyAt: 3 });
+  const { modes, calls, target } = fixture;
   const request = modes.continueInWork('chat');
   assert.equal(modes.continueInWork('chat'), request);
+  fixture.finish();
   await request;
   assert.deepEqual(calls.map(row => JSON.parse(JSON.stringify(row))), [
     ['powerpack/chatHandoff', { sourceSessionId: 'chat', targetPreset: 'pp-build' }],
     ['open', target], ['draft', 'Review the plan.', true, target],
   ]);
+  assert.equal(fixture.frames, 3);
+  assert.equal(fixture.draftAttempts, 3);
   assert.equal(modes.current(target), 'pp-build');
+});
+
+test('leaving before the handoff RPC returns preserves the target brief without touching the clipboard', async () => {
+  const { modes, calls, target, brief, setActive, finish } = navigationFixture();
+  const request = modes.continueInWork('chat');
+  setActive('different-session');
+  finish();
+  await request;
+  assert.deepEqual(calls.map(([action]) => action), ['powerpack/chatHandoff']);
+  assert.equal(modes.handoffNotice(target)?.key, 'chatHandoffManual');
+  assert.equal(modes.handoffNotice(target)?.brief, brief);
+});
+
+test('leaving during composer retries stops insertion and preserves the clipboard', async () => {
+  const fixture = navigationFixture({ readyAt: 4, leaveAtFrame: 2 });
+  const { modes, calls, target, brief, finish } = fixture;
+  const request = modes.continueInWork('chat');
+  finish();
+  await request;
+  assert.equal(fixture.draftAttempts, 1);
+  assert.deepEqual(calls.map(([action]) => action), ['powerpack/chatHandoff', 'open']);
+  assert.equal(modes.handoffNotice(target)?.key, 'chatHandoffManual');
+  assert.equal(modes.handoffNotice(target)?.brief, brief);
+});
+
+test('handoff retries five times and copies only while the target remains visible', async () => {
+  for (const hidden of [false, true]) {
+    const fixture = navigationFixture({ readyAt: Infinity, hidden });
+    const { modes, calls, target, brief, finish } = fixture;
+    const request = modes.continueInWork('chat');
+    finish();
+    await request;
+    assert.equal(fixture.draftAttempts, 5);
+    assert.deepEqual(calls.slice(2), hidden ? [] : [['clipboard', brief]]);
+    assert.equal(modes.handoffNotice(target)?.key, hidden ? 'chatHandoffManual' : 'chatHandoffCopied');
+  }
 });

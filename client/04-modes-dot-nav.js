@@ -70,6 +70,23 @@ function createModeActions(ctx) {
 		if (handoffNotices.size > 16) handoffNotices.delete(handoffNotices.keys().next().value);
 		for (const notify of handoffListeners) notify();
 	}
+	function waitForHandoffFrame() {
+		return new Promise(resolve => {
+			if (typeof globalThis.requestAnimationFrame !== 'function') {
+				queueMicrotask(resolve);
+				return;
+			}
+			// A background window may suspend animation frames.
+			const timeout = setTimeout(() => {
+				globalThis.cancelAnimationFrame?.(frame);
+				resolve();
+			}, 50);
+			const frame = globalThis.requestAnimationFrame(() => {
+				clearTimeout(timeout);
+				resolve();
+			});
+		});
+	}
 	async function handoff(sourceSessionId) {
 		const saved = savedMode();
 		const targetPreset = handoffPresets.has(saved) ? saved : 'pp-build';
@@ -79,22 +96,31 @@ function createModeActions(ctx) {
 		if (!result?.ok || !accepted || !validDotId(sessionId) || typeof brief !== 'string')
 			throw result?.error ?? new Error('Chat handoff unavailable');
 		cacheSelection(sessionId, targetPreset);
+		const saveManual = () => setHandoffNotice(sessionId, { key: 'chatHandoffManual', brief });
+		if (activeMainId(ctx) !== sourceSessionId) return saveManual();
 		try {
-			if (activeMainId(ctx) === sourceSessionId) await ctx.get('uiWorkspace').openSession(sessionId);
+			await ctx.get('uiWorkspace').openSession(sessionId);
 		} catch (error) {
-			setHandoffNotice(sessionId, { key: 'chatHandoffManual', brief });
+			saveManual();
 			throw error;
 		}
-		await new Promise(resolve => {
-			if (typeof globalThis.requestAnimationFrame === 'function') globalThis.requestAnimationFrame(resolve);
-			else queueMicrotask(resolve);
-		});
-		if (fillMainComposer(ctx, brief, { append: true, expectedSessionId: sessionId })) return;
+		let targetActive = activeMainId(ctx) === sessionId;
+		for (let attempt = 0; attempt < 5; attempt++) {
+			await waitForHandoffFrame();
+			const active = activeMainId(ctx);
+			if (active !== sessionId) {
+				if (targetActive || active) return saveManual();
+				continue;
+			}
+			targetActive = true;
+			if (fillMainComposer(ctx, brief, { append: true, expectedSessionId: sessionId })) return;
+		}
+		if (activeMainId(ctx) !== sessionId || globalThis.document?.visibilityState === 'hidden') return saveManual();
 		try {
 			await navigator.clipboard.writeText(brief);
 			setHandoffNotice(sessionId, { key: 'chatHandoffCopied' });
 		} catch {
-			setHandoffNotice(sessionId, { key: 'chatHandoffManual', brief });
+			saveManual();
 		}
 	}
 	return {
