@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createDotConcierge, createNativeDot } from '../lib/dot-concierge.js';
@@ -90,6 +90,173 @@ test('Chat pins the native read-only sandbox and limits tools to reads', async (
 	agent.session.append('sandbox/mode', { mode: 'workspace-write' });
 	await listeners.get('agent/pre-step')({ agent }, () => undefined);
 	assert.equal(sandbox.resolve({ session: agent.session }).mode, 'read-only');
+});
+
+test('explicit recovery prepares the existing confirmed Dot when its native session is unfinished', async t => {
+	const directory = await mkdtemp(join(tmpdir(), 'dot-confirmed-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const dotSessionId = randomUUID();
+	const statePath = join(directory, 'state.json');
+	const original = JSON.stringify({ dotSessionId });
+	await writeFile(statePath, original);
+	let needsPreparation = true, preparations = 0;
+	const dot = createDotConcierge({
+		directory,
+		async inspect(id) {
+			assert.equal(id, dotSessionId);
+			return { cwd: directory, needsPreparation };
+		},
+		create() { assert.fail('existing Dot must retain its native identity'); },
+		async prepare(id, cwd) {
+			assert.equal(id, dotSessionId);
+			assert.equal(cwd, directory);
+			preparations++;
+			needsPreparation = false;
+		},
+	});
+	const expected = { dotSessionId, cwd: directory, recreated: false };
+	assert.deepEqual(await dot.recreateIncompatible({}, () => false), expected);
+	assert.deepEqual(await dot.recreateIncompatible({}, () => false), expected);
+	assert.equal(preparations, 1);
+	assert.equal(await readFile(statePath, 'utf8'), original);
+});
+
+test('old Dot archives require explicit replacement and retain their original binding and memory', async t => {
+	const directory = await mkdtemp(join(tmpdir(), 'dot-incompatible-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const oldId = randomUUID();
+	const original = JSON.stringify({ dotSessionId: oldId }) + '\n';
+	const memory = 'Retain these long-term notes.';
+	const state = join(directory, 'state.json');
+	await writeFile(state, original);
+	await writeFile(join(directory, 'memory.md'), memory);
+	const nativeSessions = new Map();
+	let oldError = new Error('turn/start does not open the expected turn');
+	class RemoteError extends Error {
+		constructor(code, message) { super(message); this.code = code; }
+	}
+	const services = {
+		sessionController: {
+			async inspect(id) {
+				if (id === oldId) throw oldError;
+				if (!nativeSessions.has(id)) throw Object.assign(new Error('not found'), { code: 'session/not-found' });
+				return nativeSessions.get(id);
+			},
+			async create({ sessionId, agentPreset }) {
+				nativeSessions.set(sessionId, { meta: { cwd: directory, agentPreset }, events: [{ type: 'turn/start', data: { turn: 1 } }] });
+				return { sessionId, agentPreset };
+			},
+		},
+		workspaceRegistry: { async create(path) { return { id: 'work', path }; } },
+	};
+	const dot = await createNativeDot({ get: key => services[key] }, { directory, RemoteError });
+	const call = (action, kind = 'owner') => dot.remote({ peer: { principal: { kind } } }, { action });
+	await assert.rejects(call('open'), { code: 'powerpack/dot-archive-incompatible' });
+	await assert.rejects(call('recreateIncompatible', 'operator'), { code: 'powerpack/dot-owner-required' });
+	assert.equal(await readFile(state, 'utf8'), original);
+	assert.equal(nativeSessions.size, 0);
+	const incompatible = oldError;
+	oldError = new Error('Archive I/O failed');
+	await assert.rejects(call('recreateIncompatible'), /Archive I\/O failed/);
+	oldError = incompatible;
+	const [created, concurrent] = await Promise.all([call('recreateIncompatible'), call('recreateIncompatible')]);
+	assert.equal(created.recreated, true);
+	assert.equal(concurrent.recreated, false);
+	assert.equal(created.dotSessionId, concurrent.dotSessionId);
+	assert.notEqual(created.dotSessionId, oldId);
+	assert.equal(JSON.parse(await readFile(join(directory, 'replacement-' + oldId + '.json'), 'utf8')).dotSessionId, created.dotSessionId);
+	assert.equal(await readFile(state, 'utf8'), original);
+	assert.equal(await readFile(join(directory, 'memory.md'), 'utf8'), memory);
+	assert.equal(nativeSessions.size, 1);
+	assert.equal((await call('open')).dotSessionId, created.dotSessionId);
+	assert.equal((await call('recreateIncompatible')).recreated, false);
+});
+
+test('a failed Dot recovery keeps the old active binding and reuses its reservation after restart', async t => {
+	const directory = await mkdtemp(join(tmpdir(), 'dot-incompatible-retry-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const oldId = randomUUID();
+	await writeFile(join(directory, 'state.json'), JSON.stringify({ dotSessionId: oldId }));
+	await writeFile(join(directory, 'memory.md'), 'original notes');
+	const owner = { peer: { principal: { kind: 'owner' } } };
+	const sessions = new Map(), agents = new Map();
+	let didFail = false, newId;
+	const services = {
+		agents,
+		sessionController: {
+			async inspect(id) {
+				if (id === oldId) throw new Error('turn/start does not open the expected turn');
+				if (!sessions.has(id)) throw Object.assign(new Error('not found'), { code: 'session/not-found' });
+				return sessions.get(id);
+			},
+			async create({ sessionId, agentPreset }) {
+				assert.equal(newId, undefined, 'retry should not allocate another session');
+				newId = sessionId;
+				const row = { meta: { cwd: directory, agentPreset }, events: [] };
+				const agent = { session: { id: sessionId, header: row.meta,
+					append(type, data) { row.events.push({ type, data }); } } };
+				assert.equal(dot.allowsCreation(agent), true);
+				assert.equal(dot.owns(agent), false);
+				agents.set(sessionId, agent);
+				sessions.set(sessionId, row);
+				return { sessionId, agentPreset };
+			},
+			async rename() {
+				if (!didFail) {
+					didFail = true;
+					assert.equal((await dot.remote(owner, { action: 'binding' })).dotSessionId, oldId);
+					assert.equal(dot.boundId(), oldId);
+					throw new Error('temporary rename failure');
+				}
+			},
+		},
+		workspaceRegistry: { async create(path) { return { id: 'work', path }; } },
+	};
+	const ctx = { get: key => services[key] };
+	const dot = await createNativeDot(ctx, { directory });
+	await assert.rejects(dot.remote(owner, { action: 'recreateIncompatible' }), /temporary rename failure/);
+	assert.equal(dot.boundId(), oldId);
+	assert.equal(dot.owns(agents.get(newId)), false);
+	assert.equal(dot.allowsCreation(agents.get(newId)), false);
+	assert.equal((await dot.remote(owner, { action: 'binding' })).dotSessionId, oldId);
+	await assert.rejects(readFile(join(directory, 'replacement-' + oldId + '.json')), { code: 'ENOENT' });
+	const restarted = await createNativeDot(ctx, { directory });
+	assert.equal(restarted.boundId(), oldId);
+	assert.deepEqual(await restarted.remote(owner, { action: 'recreateIncompatible' }), {
+		dotSessionId: newId, cwd: directory, recreated: true,
+	});
+	assert.equal(restarted.boundId(), newId);
+	assert.equal(restarted.owns(agents.get(newId)), true);
+	assert.equal(await readFile(join(directory, 'memory.md'), 'utf8'), 'original notes');
+	assert.equal(JSON.parse(await readFile(join(directory, 'state.json'), 'utf8')).dotSessionId, oldId);
+});
+
+test('a legacy pending replacement is not active without a ready receipt', async t => {
+	const directory = await mkdtemp(join(tmpdir(), 'dot-incompatible-pending-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const oldId = randomUUID(), reservedId = randomUUID();
+	await writeFile(join(directory, 'state.json'), JSON.stringify({ dotSessionId: oldId }));
+	const link = join(directory, 'replacement-' + oldId + '.json');
+	await writeFile(link, JSON.stringify({ dotSessionId: reservedId, pending: true }));
+	const incompatible = new Error('turn/start does not open the expected turn');
+	let created = false;
+	const dot = createDotConcierge({
+		directory,
+		async inspect(id) {
+			if (id === oldId) throw incompatible;
+			assert.equal(id, reservedId);
+			return created ? { cwd: directory } : null;
+		},
+		async create(id) {
+			assert.equal(id, reservedId);
+			created = true;
+			return { cwd: directory };
+		},
+	});
+	assert.equal(await dot.boundId(), oldId);
+	await assert.rejects(dot.open({}), error => error === incompatible);
+	assert.equal((await dot.recreateIncompatible({}, error => error === incompatible)).dotSessionId, reservedId);
+	assert.equal(await dot.boundId(), reservedId);
 });
 
 test('Dot opens once across instances, survives restart and replaces deleted sessions without losing memory', async (t) => {

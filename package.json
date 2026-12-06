@@ -48,7 +48,9 @@
   },
   "scripts": {
     "build": "echo 'no build needed'",
-    "test": "npm run presets:check && npm run avatars:check && node --test test/*.test.mjs",
+    "test": "npm run client:check && npm run presets:check && npm run avatars:check && node --test test/*.test.mjs",
+    "client:write": "node scripts/sync-client.mjs --write",
+    "client:check": "node scripts/sync-client.mjs --check",
     "test:host": "node test/integration/dsh-profile.mjs",
     "avatars:write": "node scripts/embed-assistant-avatars.mjs --write",
     "avatars:check": "node scripts/embed-assistant-avatars.mjs --check",

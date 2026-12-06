@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { access, mkdtemp, mkdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { createPolicyAudit } from '../lib/audit.js';
 import { sensitiveShellCommand } from '../lib/guardrails.js';
 import { createRuntime } from '../lib/runtime.js';
-import { readOnlyShell, verificationCommand } from '../lib/shell-checks.js';
+import { readOnlyShell, runScopedVerification, verificationCommand } from '../lib/shell-checks.js';
+import { createSwarmRuntime } from '../lib/swarm-runtime.js';
 
 async function setup(t, preset) {
   const cwd = await mkdtemp(join(tmpdir(), 'powerpack-review-'));
@@ -88,10 +89,170 @@ test('shell classification separates search patterns, real paths and redirection
   assert.equal(sensitiveShellCommand("grep '.git' src/ > .env"), true);
   assert.equal(readOnlyShell('git diff --output=out.patch'), false);
   for (const command of ['pnpm test -- parser', 'yarn vitest run', 'vitest run', 'jest --runInBand',
-    'node --test "test/file name.test.mjs"', 'tsc -p tsconfig.json --noEmit']) {
+    'node --test "test/file name.test.mjs"', 'tsc -p tsconfig.json --noEmit',
+    'pnpm --filter @scope/a test', 'npm -w pkg test', 'yarn workspace pkg lint',
+    'pnpm --dir="test folder" --filter=@scope/a run test:unit:fast',
+    'python3 -m pytest', 'python -m unittest', 'npx --no-install tsc --noEmit',
+    'npx --no-install vitest run', String.raw`vitest --testNamePattern "quotes \"work\""`]) {
     assert.equal(verificationCommand(command), true, command);
   }
   assert.equal(verificationCommand('node --test && echo changed'), false);
+  for (const command of ['npx tsc --noEmit', 'npx --no-install tsc', 'npm -w pkg test > out',
+    'npm --workspace test', 'python3 -m pip', 'jest "one"two', 'jest "$HOME"'])
+    assert.equal(verificationCommand(command), false, command);
+});
+
+test('scoped verification passes only a disposable writable root and removes it on success or failure', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'powerpack-verify-'));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = join(home, 'dsh');
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  });
+  const cwd = join(home, 'workspace');
+  await mkdir(cwd);
+  const calls = [];
+  let fail = false;
+  const services = {
+    sandboxPolicy: { resolve: ({ mode }) => ({ mode, workspaceRoot: cwd, additionalWritableRoots: ['/unrelated'] }) },
+    shell: {
+      sandboxMode: 'workspace-write',
+      resolve(spec) { calls.push(spec); return spec; },
+      async execute({ env }) {
+        if (env) await writeFile(join(env.TMPDIR, 'cache'), 'fixture');
+        if (fail) throw new Error('native execution failed');
+        return { result: async () => ({ exitCode: 0 }) };
+      },
+    },
+  };
+  const agent = { session: { header: { cwd } }, ctx: { get: key => services[key] } };
+  const run = useTempDir => runScopedVerification(agent, 'npm -w pkg test', undefined, { useTempDir });
+  assert.equal((await run(false)).ok, true);
+  assert.deepEqual(calls[0].sandboxPolicy.additionalWritableRoots, []);
+  assert.equal(calls[0].env, undefined);
+  for (const shouldFail of [false, true]) {
+    fail = shouldFail;
+    if (fail) await assert.rejects(run(true), /native execution failed/);
+    else assert.equal((await run(true)).ok, true);
+    const { sandboxPolicy, env } = calls.at(-1);
+    const [dir] = sandboxPolicy.additionalWritableRoots;
+    assert.equal(sandboxPolicy.mode, 'read-only');
+    assert.deepEqual(sandboxPolicy.additionalWritableRoots, [env.TMPDIR]);
+    assert.ok(dir.startsWith(join(await realpath(process.env.DSH_HOME), 'powerpack', 'verify-tmp')));
+    assert.equal(env.TMP, dir);
+    assert.equal(env.TEMP, dir);
+    assert.equal(env.GOCACHE, join(dir, 'gocache'));
+    assert.equal(env.CARGO_TARGET_DIR, join(dir, 'cargo'));
+    await assert.rejects(access(dir), { code: 'ENOENT' });
+  }
+  process.env.DSH_HOME = join(cwd, 'nested-dsh');
+  await assert.rejects(run(true), /outside the workspace/);
+  await assert.rejects(access(process.env.DSH_HOME), { code: 'ENOENT' });
+  assert.equal(calls.length, 3);
+});
+
+test('unused pending and cancelled tasks can be dropped, restored and finalized', async t => {
+  const { cwd, runtime, agent } = await setup(t, 'pp-swarm-full');
+  const board = (action, args = {}) => runtime.board(agent, { action, ...args });
+  await board('plan', { tasks: [
+    { id: 'upstream', role: 'scout' },
+    { id: 'dependent', role: 'verifier', dependsOn: ['upstream'] },
+    { id: 'writer', role: 'coder', writeScopes: ['src'] },
+  ] });
+  await assert.rejects(board('drop', { taskId: 'upstream' }), /drop dependent tasks first: dependent/);
+  await board('drop', { taskId: 'dependent' });
+  const dropped = await board('drop', { taskId: 'upstream', notes: 'token=private-value' });
+  assert.equal(dropped.status, 'dropped');
+  assert.match(dropped.reviewNote, /\[REDACTED\]/);
+  const writer = runtime.reserveSpawn({ agent, name: 'subagent_coder', arguments: {} });
+  const child = { session: { id: 'writer', header: { cwd, agentPreset: 'pp-build', parentSession: 'root' } }, ctx: agent.ctx };
+  runtime.created(child, writer);
+  await assert.rejects(runtime.board(child, { action: 'drop', taskId: 'writer' }), /parent-only/);
+  await assert.rejects(board('drop', { taskId: 'writer' }), /status running/);
+  const restored = createSwarmRuntime();
+  assert.equal(restored.restore('root', cwd, runtime.swarm.journal('root')), true);
+  assert.throws(() => restored.drop('root', { taskId: 'writer' }), /orphaned lease/);
+  assert.equal(restored.snapshotFor('root').tasks[0].status, 'dropped');
+  runtime.swarm.end('writer', 'cancelled');
+  assert.equal((await board('drop', { taskId: 'writer' })).status, 'dropped');
+  assert.equal(runtime.completionIssue(agent), null);
+  assert.equal((await board('finalize')).tasks.length, 3);
+});
+
+test('a failed dispatch or reassignment cannot discard a task with prior file edits', async t => {
+  const { cwd, runtime, agent } = await setup(t, 'pp-swarm-full');
+  await runtime.board(agent, { action: 'plan', tasks: [{ id: 'writer', role: 'coder', writeScopes: ['src'] }] });
+  const exec = { agent, name: 'subagent_coder', arguments: { description: '[pp-task:writer]' } };
+  const child = { session: { id: 'writer', header: { cwd, agentPreset: 'pp-build', parentSession: 'root' } }, ctx: agent.ctx };
+  runtime.created(child, runtime.reserveSpawn(exec));
+  await runtime.board(child, { action: 'report', taskId: 'writer', modifiedFiles: [join(cwd, 'src/change.js')] });
+  runtime.swarm.end('writer', 'failed');
+  await assert.rejects(runtime.board(agent, { action: 'drop', taskId: 'writer' }), /modified files/);
+  runtime.abandonSpawn(runtime.reserveSpawn(exec));
+  await assert.rejects(runtime.board(agent, { action: 'drop', taskId: 'writer' }), /modified files/);
+  assert.equal(runtime.swarm.snapshotFor('root').leases.length, 0);
+  const saved = runtime.swarm.journal('root');
+  const restored = createSwarmRuntime();
+  assert.equal(restored.restore('root', cwd, saved), true);
+  assert.throws(() => restored.drop('root', { taskId: 'writer' }), /modified files/);
+  saved.tasks[0].hasModifiedFiles = 'false';
+  assert.throws(() => createSwarmRuntime().restore('root', cwd, saved), /invalid persisted task/);
+});
+
+test('unresolved write evidence survives cancellation, reassignment and persisted restore', async t => {
+  const { cwd, runtime, agent } = await setup(t, 'pp-swarm-full');
+  const board = (action, args = {}) => runtime.board(agent, { action, ...args });
+  await board('plan', { tasks: [
+    { id: 'writer', role: 'coder', writeScopes: ['src'] },
+    { id: 'untouched', role: 'coder', writeScopes: ['docs'] },
+  ] });
+  const exec = { agent, name: 'subagent_coder', arguments: { description: '[pp-task:writer]' } };
+  const child = { session: { id: 'writer', header: { cwd, agentPreset: 'pp-build', parentSession: 'root' } }, ctx: agent.ctx };
+  runtime.created(child, runtime.reserveSpawn(exec));
+  // Simulate an unresolved observation, without performing any filesystem write.
+  runtime.swarm.recordWrite('writer', ['<unresolved observation>']);
+  runtime.swarm.end('writer', 'cancelled');
+
+  const state = await board('status');
+  assert.deepEqual(state.tasks.find(task => task.id === 'writer').modifiedFiles, []);
+  assert.equal(state.tasks.find(task => task.id === 'writer').hasUnresolvedWrite, true);
+  await assert.rejects(board('drop', { taskId: 'writer' }), /unresolved write evidence/);
+  assert.equal((await board('drop', { taskId: 'untouched' })).status, 'dropped');
+
+  runtime.abandonSpawn(runtime.reserveSpawn(exec));
+  await assert.rejects(board('drop', { taskId: 'writer' }), /unresolved write evidence/);
+  const restored = createSwarmRuntime();
+  assert.equal(restored.restore('root', cwd, runtime.swarm.journal('root')), true);
+  assert.throws(() => restored.drop('root', { taskId: 'writer' }), /unresolved write evidence/);
+  assert.throws(() => restored.finalize('root'), /incomplete swarm/);
+});
+
+test('tagged and unique tasks acquire leases automatically while PTC writers wait for the program to finish', async t => {
+  const { runtime, agent } = await setup(t, 'pp-swarm-full');
+  const board = (action, args = {}) => runtime.board(agent, { action, ...args });
+  const spawn = description => ({ agent, name: 'subagent_coder', arguments: { description } });
+  const task = { id: 'writer', role: 'coder', writeScopes: ['src'] };
+  const done = runtime.beginProgram(agent);
+  await board('plan', { tasks: [task] });
+  assert.equal((await board('assign', { taskId: task.id })).taskId, 'writer');
+  assert.match(runtime.guard(spawn('[pp-task:writer]')), /finish the current run_code call/);
+  assert.throws(() => runtime.reserveSpawn(spawn('[pp-task:writer]')), /finish the current run_code call/);
+  done();
+  assert.throws(() => runtime.beginProgram(agent), /finish the writer leases/);
+  const implicitClaim = runtime.reserveSpawn(spawn('unique reserved task'));
+  assert.ok(implicitClaim.claim);
+  runtime.abandonSpawn(implicitClaim);
+  assert.equal((await board('status')).tasks[0].status, 'failed');
+  const automatic = runtime.reserveSpawn(spawn('unique pending task'));
+  assert.ok(automatic.claim);
+  runtime.abandonSpawn(automatic);
+  await board('plan', { tasks: [{ id: 'other', role: 'coder', writeScopes: ['test'] }] });
+  assert.match(runtime.guard(spawn('two candidates')), /assign a pending coder task first/);
+  const tagged = runtime.reserveSpawn(spawn('[pp-task:other]'));
+  assert.equal((await board('status')).leases[0].taskId, 'other');
+  runtime.abandonSpawn(tagged);
 });
 
 test('one categorized policy denial is recorded per session and native call', () => {

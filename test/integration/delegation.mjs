@@ -372,7 +372,9 @@ export async function verifySwarm(root, fromHost, cwd) {
     // Set up the board through its native-host runtime since the cloud has no PTC subprocess sandbox.
     const endPlanningProgram = runtime.beginProgram(agent);
     await runtime.board(agent, planning);
-    await assert.rejects(runtime.board(agent, { action: 'assign', taskId: 'first' }), /current run_code/);
+    await assert.rejects(runtime.board(agent, { action: 'assign', taskId: 'first' }), /dependencies not complete/);
+    assert.match(runtime.guard({ agent, name: 'subagent_coder', arguments: { description: '[pp-task:first]' } }),
+      /finish the current run_code call/);
     endPlanningProgram();
     assert.ok(!await ptc(tools, agent));
 
@@ -381,8 +383,13 @@ export async function verifySwarm(root, fromHost, cwd) {
     await waitFor('scout');
     assert.deepEqual(await run(getArtifact), artifact);
 
-    assert.equal((await assign('first')).spawnPrefix, '[pp-task:first]');
-    await assign('second');
+    const endAssignmentProgram = runtime.beginProgram(agent);
+    try {
+      assert.equal((await assign('first')).spawnPrefix, '[pp-task:first]');
+      await assign('second');
+      assert.throws(() => runtime.reserveSpawn({ agent, name: 'subagent_coder', arguments: { description: '[pp-task:first]' } }),
+        /finish the current run_code call/);
+    } finally { endAssignmentProgram(); }
     const assigned = await run(board('status'));
     assert.deepEqual(assigned.leases.map(lease => lease.taskId).sort(), ['first', 'second']);
     assert.deepEqual(assigned.leases.map(lease => lease.writeScopes[0]).sort(), ['first.txt', 'second.txt']);

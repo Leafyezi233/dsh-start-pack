@@ -34,9 +34,9 @@ Make the handoff short enough for the delegate to follow and specific enough to 
 [Acceptance] Capture the session IDs from both entry points. They must match, and the ordinary session count must stay the same.
 ```
 
-Use a short task board description because the runtime redacts it with a 300-character limit. Put the relevant background and acceptance criteria in the authorized task prompt. Omit secrets and conversation transcripts. Keep the dependency DAG small and write scopes disjoint. Reserve a task with `swarm_board.assign` before spawning its delegate. Put the returned `spawnPrefix` anywhere in the description or on the prompt's first nonblank line when the description has no tag. Conflicting IDs are rejected.
+Use a short task board description because the runtime redacts it with a 300-character limit. Put the relevant background and acceptance criteria in the authorized task prompt. Omit secrets and conversation transcripts. Keep the dependency DAG small and write scopes disjoint. After `swarm_board.plan`, spawn an eligible task with `[pp-task:<id>]` in the description or the prompt's first nonblank line. Multiple candidates require a tag. `swarm_board.assign` is available to reserve a lease explicitly.
 
-Writer scopes are canonical workspace paths. Use native file tools with absolute destinations. A leased writer uses native tool presentation to keep all file changes on the host’s scope-checked tool path. For coordinators that start in PTC, planning writes switches them to native tools for the rest of the session. Let the planning program return before assigning a writer. Shared manifests and lockfiles belong to the parent, and arbitrary shell execution is denied in scoped children because it cannot prove file scope. Wait for confirmed termination before releasing an active lease. Use the bounded wait result to review each completed or idle child’s summary before assigning follow-up work. A cancellation request is not termination.
+Writer scopes are canonical workspace paths. Use native file tools with absolute destinations. A leased writer uses native tool presentation to keep all file changes on the host’s scope-checked tool path. A PTC program can plan and assign in the same call. Let it return before spawning a writer using native tools. Shared manifests and lockfiles belong to the parent, and arbitrary shell execution is denied in scoped children because it cannot prove file scope. Wait for confirmed termination before releasing an active lease. Use the bounded wait result to review each completed or idle child’s summary before assigning follow-up work. A cancellation request is not termination.
 
 Use `artifact_put`/`artifact_get` only for compact, redacted structured results. If a read-only child cannot see the scoped board, return a compact summary to its parent. When a separate verifier is assigned, have it check the same revision. Resolve unfinished tasks and verification gaps before finalizing.
 
@@ -54,10 +54,9 @@ await tools.swarm_board({
 });
 ```
 
-After that program returns, call the native tools in sequence. These are the arguments for `swarm_board` and then `subagent_coder`.
+After that program returns, call the native `subagent_coder` tool with these arguments.
 
 ```js
-({ action: "assign", taskId: "parser" });
 ({
   description: "Handle empty input [pp-task:parser]",
   prompt: "Change only src/parser. Preserve existing parsing behavior. Record exact files and test outcomes.",
@@ -78,8 +77,10 @@ const check = await tools.swarm_board({
 inspect({ ok: check.ok, exitCode: check.exitCode });
 ```
 
-The check starts in the workspace and runs through the host’s read-only shell policy. If it needs to write caches or generated files, report that requirement. The parent can run an appropriate check after active writer leases close. Keep that outcome separate from any earlier read-only check.
+The check starts in the workspace under the host’s read-only shell policy. `useTempDir: true` passes a disposable cache path outside the workspace to the native shell. DSH hosts that deny all writes in read-only mode still deny cache writes there. Run checks that need writable paths separately after writer leases close.
 
 ## Report and finalize
+
+Use `swarm_board({ action: "drop", taskId, notes })` to discard an unneeded task with no edits or lease. Drop its dependents first.
 
 A writer reports the actual file list and command results on its own task. Follow `self-audit-gate` when scheduling separate review. The verifier starts with the acceptance criteria and current changes, confirms that files stay inside the lease, and reports `passed` or `changes_requested` for a dependency at the revision it reviewed. The verifier’s clean exit confirms its receipt. A renewed edit invalidates evidence for the affected revision. After a restart, inspect quarantined leases and establish that their agents ended before release. Use `status` before `finalize` to distinguish completed, unverified, and still-active tasks.

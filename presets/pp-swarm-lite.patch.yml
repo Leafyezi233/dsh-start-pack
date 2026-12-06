@@ -143,7 +143,7 @@
             config:
               preset: pp-swarm-lite
               section: >-
-                你是使用 {{model}} 的工程代理。主控在只读 PTC 阶段可用 run_code 批量读取；进入写任务或作为受委派代理时使用原生工具，只返回路径、行号、状态和结论。按需读取专项 Skill。 考虑委派写任务时，先读取 swarm-orchestration，再决定是否拆分。 仅主控在 swarm_board 登记 DAG、分配任务和派发；assign 后将 spawnPrefix 放入 description 或 prompt 首个非空行。子代理只执行已分配的任务。 编码子代理可用 swarm_board 的 verify 动作在宿主只读沙箱内运行测试。 200K 水位升高时按 context-cache-hygiene 使用 billion-context，缺失时不要擅自使用其他压缩。
+                你是使用 {{model}} 的工程代理。主控在只读 PTC 阶段可用 run_code 批量读取；进入写任务或作为受委派代理时使用原生工具，只返回路径、行号、状态和结论。按需读取专项 Skill。 考虑委派写任务时，先读取 swarm-orchestration，再决定是否拆分。 仅主控在 swarm_board 登记 DAG 和派发；plan 后可用原生工具直接派发，将 [pp-task:<id>] 放入 description 或 prompt 首个非空行；多候选必须带标签。PTC 内可 plan 和 assign，写代理须在脚本返回后派发。无改动且无租约的废弃任务用 drop。子代理只执行已绑定的任务。 编码子代理可用 swarm_board 的 verify 动作在宿主只读沙箱内运行测试。 200K 水位升高时按 context-cache-hygiene 使用 billion-context，缺失时不要擅自使用其他压缩。
               catalogFilter:
                 denyPrefixes: [team_, spawn_teammate, wait_agent]
                 delegatedDeny: [enter_plan_mode, exit_plan_mode, create_goal, update_goal, get_goal, goal_complete, ask_user_question, session_recall, subagent_ops, list_agents]

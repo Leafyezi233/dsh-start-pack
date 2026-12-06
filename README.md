@@ -62,7 +62,7 @@ npm run test:host -- /path/to/standalone-dsh-install
 npm pack --dry-run
 ```
 
-`npm run presets:write` regenerates the YAML from `scripts/sync-presets.mjs`; do not edit the generated YAML individually. The frontend is a classic script loaded by `window.__ModuleLoader__`. Assistant artwork is embedded from `assets/assistant-avatar` with `npm run avatars:write`; no external asset request is needed. The sidebar icon uses the DSH whale primitive when available.
+`npm run presets:write` regenerates the YAML from `scripts/sync-presets.mjs`; do not edit the generated YAML individually. Edit the frontend in `client/` and run `npm run client:write` to generate the classic script loaded by `window.__ModuleLoader__`. `npm run avatars:write` updates artwork from `assets/assistant-avatar` and regenerates the frontend; no external asset request is needed. The sidebar icon uses the DSH whale primitive when available.
 
 The host harness covers the shipped presets and SideChat with an offline model fixture (including failure/retry on rc.5). For Chromium UI and upgrade/rollback checks, run:
 
@@ -82,10 +82,10 @@ The default 200,000-token budget warns at 75% and checkpoints at 82%. The plugin
 ## Swarms and verification
 
 1. `swarm_board.plan` records a DAG with role, dependencies, and nonoverlapping write scopes.
-2. `swarm_board.assign` reserves a task and returns `spawnPrefix`. Include it anywhere in the delegate's description or, if the description has no tag, on the prompt's first nonblank line. The runtime rejects conflicting tags and atomically claims and binds the reservation.
+2. Spawn an eligible task with `[pp-task:<id>]` in the description or the prompt's first nonblank line. A unique task can be matched without a tag. Use `swarm_board.assign` to reserve a lease explicitly. PTC can plan and assign in one call before returning to native writer tools.
 3. Scouts share compact artifacts via `artifact_put` / `artifact_get`. Coders use native tool presentation so the host can check each edit against its lease and can run test or type-check commands through the board’s `verify` action. `subagent_ops.wait` is a bounded barrier; `inspect`, `cancel`, `broadcast` are ownership checked.
 4. A swarm verifier depends on the completed coder task. Swarm and `pp-self-audit` verifiers can run `swarm_board.verify` under the host's read-only shell policy. Report `passed` or `changes_requested` separately on the dependency or `parent-verification`. A pass is provisional until the verifier exits successfully, and a later overlapping write invalidates evidence.
-5. Strict `finalize` / Goal completion requires completed, verified tasks. In self-audit presets, a native Stop hook steers at most three continuations and leaves an explicit blocked status if verification is missing. It cannot retract already-streamed text or guarantee the host will suppress an unverified final reply.
+5. Use `swarm_board.drop` for unused tasks without edits, leases, or remaining dependents. Strict `finalize` / Goal completion requires completed, verified tasks for the work that remains. In self-audit presets, a native Stop hook steers at most three continuations and leaves an explicit blocked status if verification is missing. It cannot retract already-streamed text or guarantee the host will suppress an unverified final reply.
 
 The writable delegation presets hide parent-only planning, Goal, user-question, recall and delegation tools from child catalogs. Guard denials identify the lease and allowed paths, task IDs awaiting assignment or the dirty files and tasks awaiting verification.
 
@@ -103,7 +103,7 @@ Configure the feature with `features.imagePayloadRecovery` and set `compaction.k
 
 ## SideChat and settings
 
-New conversations use **Chat** by default. Choose **Work** before sending a first message to enable a work preset. The dropdown shows three common presets and eight options under **More specialized and swarm modes**. Suggested prompts fill the main composer for you to edit and send. In **Settings → DSH Powerpack**, choose a default mode and set the header context meter to **Warn only**, **Always show**, or **Off**. The header shows read-only status, active swarm or verification work, and context usage when the host reports it.
+New conversations use **Chat** by default. Choose **Work** before sending a first message to enable a work preset. Use **Continue in Work** in an existing Chat conversation to open a same-workspace session with a redacted handoff draft. The dropdown shows three common presets and seven specialized and swarm modes. Suggested prompts fill the main composer for you to edit and send. In **Settings → DSH Powerpack**, choose a default mode and set the header context meter to **Warn only**, **Always show**, or **Off**. The header shows read-only status, active swarm or verification work, and context usage when the host reports it.
 
 Open **Assistant** (the persistent Dot session) from the sidebar. It opens the same native session under the current `DSH_HOME`. Its pixel avatar reflects idle, thinking, and a completed reply, and uses a static portrait when reduced motion is enabled. Dot uses the current workspace when first opened from a conversation and its private workspace when opened without one. Open **Assistant options → Long-term memory** in the header to view and edit the saved notes. **Session statistics** shows usage when the host reports it. Dot stores redacted notes, capped at 16 KiB, in `$DSH_HOME/powerpack/dot/memory.md` and retains them if its native session is deleted and recreated. Dot requires the same owner authentication or loopback-only compatibility setting as SideChat.
 
@@ -116,10 +116,10 @@ The Settings section, bundle page, row configuration, and official DSH Powerpack
 本预发布版支持 DSH 0.2.0-rc.2 和 0.2.1-rc.5、Node.js 24。此版本额外允许用全新的 DSH_HOME 试用 0.2.2-rc.5，不支持直接迁移旧配置。插件提供 13 档预设、200K 上下文水位、分级护栏、蜂群任务板和只读 SideChat。大多数预设默认使用 PTC。Chat、严格自审核编码、签发写租约的主控及编码子代理使用原生工具呈现。运行时依赖宿主文件系统和沙箱，无第三方依赖。
 
 - 安装前确认 `dsh` 与 `pnpm` 在 PATH 中。进入仓库根目录后执行上方两条命令，在 Web 的插件页确认 Powerpack 已加载，再在新会话选择预设。左下角「设置」里的 DSH Powerpack 与插件页共用同一份配置。
-- 新会话默认进入只读 Chat。首条消息前可切到工作模式，展开三档常用和八档专项预设。点击推荐问题会填入主输入框，编辑后可手动发送。设置页可调整默认模式和顶栏水位显示方式。
+- 新会话默认进入只读 Chat。首条消息前可切到工作模式，展开三档常用和七档专项预设。已有对话可点「去工作模式修改」，在同一工作区打开带脱敏摘要的工作草稿。点击推荐问题也会填入主输入框，编辑后可手动发送。设置页可调整默认模式和顶栏水位显示方式。
 - 侧栏「助手」入口打开同一条持续会话。头像会随待机、思考、回复完成变化；开启减少动态效果后使用静态头像。首次从对话内打开时使用当前工作区，从无工作区的侧栏打开时使用私有工作区。可在顶栏「助手选项 → 长期记忆」查看和编辑脱敏后的长期记忆，最多 16 KiB。删除 Dot 会话后，再打开会保留已有记忆。
 - 默认优先 `billion-context`：150K 预警、164K 自动检查点，原生兜底需明确开启。工具缺失时面板显示，不能把未知遥测当成真实数值。
-- 蜂群先登记 DAG，再签发互斥写范围。派发时用 `assign` 返回的 `spawnPrefix` 绑定任务。独立核验员可通过 `swarm_board.verify` 在宿主只读沙箱中执行检查，再单独提交报告。核验报告在正常退出后确认，重叠修改会使其失效。日志恢复后的租约默认隔离，只有宿主确认终止后才可安全回收。
+- 蜂群先登记 DAG，再签发互斥写范围。派发时通过 `[pp-task:<id>]` 指定任务并领取租约，也可用 `assign` 提前预约。独立核验员可通过 `swarm_board.verify` 在宿主只读沙箱中执行检查，再单独提交报告。核验报告在正常退出后确认，重叠修改会使其失效。日志恢复后的租约默认隔离，只有宿主确认终止后才可安全回收。
 - `/pp-handoff` 和 `/pp-resume` 跨会话交接，`session_recall` 按需查看；检查点仅提取限量、脱敏的事实与显式决策，不写入静态提示词，也不保存完整对话。
 - SideChat 与 Dot 使用 DSH 0.2.1-rc.5 的原生 owner 鉴权。DSH 0.2.0-rc.2 的本机 `127.0.0.1` 单人环境可在「设置 → DSH Powerpack」开启「允许旧版宿主本机伴生聊天与 Dot」。按 Alt+/ 可开关 SideChat。切换模型会保留草稿并提示已开启新会话。停止生成时保留已收到的内容，点「填入主输入框」可追加到主草稿。关闭会释放伴生会话，空闲会话在 15 分钟后回收。
 - 切模型时默认保留最近 2 张图。遇到图片请求体过大（413）会用宿主原生投影继续卸载旧图并重试，原图保留在磁盘。保留数设为 0 时仅在遇到 413 后恢复。
@@ -142,12 +142,11 @@ R6 checks that a SideChat handoff and the existing Dot belong to the same native
 
 ### DSH 0.2.2-rc.5 fresh-profile preview
 
-Use a new, disposable `DSH_HOME` on this branch. Do not point DSH 0.2.2-rc.5
-at an existing PowerPack Assistant store to try the preview. Some old Assistant
-logs begin with a synthetic turn zero, which the newer reader rejects. The
-compatibility path fails closed; it does not rewrite the old log, binding, or
-memory. This branch does not implement migration and does not admit the 0.2.3
-alpha.
+Use a new, disposable `DSH_HOME` to try the preview. DSH 0.2.2-rc.5 rejects
+some old Assistant logs that begin with a synthetic turn zero. When the archive
+error appears, **Start fresh Assistant (keep memory)** lets you confirm a new
+conversation. The replacement keeps the saved long-term memory and leaves the
+old log available to the earlier DSH version.
 
 Linux Web fixtures cover cold reopening of a newly created Assistant, SideChat,
 and Assistant sends with delayed admission, exact read-only receipt lookup, no
