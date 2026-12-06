@@ -178,6 +178,12 @@ PowerPack bundles `dsh-impeccable`, a text-only DSH adaptation of Impeccable Cri
 
 PowerPack only bundles the [3D modeling skill](skills/dsh-forma-modeling/SKILL.md), not the Forma engine. Install the [pinned CLI separately](skills/dsh-forma-modeling/references/cli.md) if you want to use it. Installing PowerPack does not install Forma, start an MCP server, or add a new UI control. To verify the example and its 36 mm → 44 mm modification, run `node test/integration/forma-cli.mjs /path/to/forma-3d/bin/forma.mjs`.
 
+## Optional D2 diagrams / 可选 D2 绘图
+
+想把登录流程、系统架构或小组作业里的研究路线画成图，可以在需要的项目里启用 [D2 绘图 Skill](optional-skills/dsh-d2-diagrams/SKILL.md)。把整个 [dsh-d2-diagrams 目录](optional-skills/dsh-d2-diagrams/)复制到项目根目录的 `.dsh/skills/` 下（启用后路径为 `.dsh/skills/dsh-d2-diagrams/SKILL.md`）。在工作模式说「用 D2 画一张登录流程图，给我源文件和 SVG」。渲染需单独安装 [D2 CLI](https://github.com/d2lang/d2/releases) 并加入 PATH；没有 CLI 也可先拿源文件。
+
+This opt-in skill lives outside the npm bundle and does not appear in the default skill catalog. To enable it, put the entire `optional-skills/dsh-d2-diagrams` directory under `.dsh/skills/` at your project's root. The assistant returns editable `.d2` plus rendered `.svg` when D2 is available. No automatic download, background service, or MCP setup. The [sign-in example](optional-skills/dsh-d2-diagrams/examples/sign-in.d2) is a schematic, not a description of a live deployment.
+
 ## Acknowledgments / 致谢
 
 Thanks to [OpenAI Codex](https://openai.com/codex/), [Anthropic Claude](https://www.anthropic.com/claude), and Gemini via [Google Antigravity](https://antigravity.google/) for assisting with the development of DSH Powerpack.
