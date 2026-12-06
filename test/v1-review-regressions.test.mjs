@@ -195,6 +195,34 @@ test('a failed dispatch or reassignment cannot discard a task with prior file ed
   assert.equal(runtime.swarm.snapshotFor('root').leases.length, 0);
 });
 
+test('unresolved write evidence survives cancellation, reassignment and persisted restore', async t => {
+  const { cwd, runtime, agent } = await setup(t, 'pp-swarm-full');
+  const board = (action, args = {}) => runtime.board(agent, { action, ...args });
+  await board('plan', { tasks: [
+    { id: 'writer', role: 'coder', writeScopes: ['src'] },
+    { id: 'untouched', role: 'coder', writeScopes: ['docs'] },
+  ] });
+  const exec = { agent, name: 'subagent_coder', arguments: { description: '[pp-task:writer]' } };
+  const child = { session: { id: 'writer', header: { cwd, agentPreset: 'pp-build', parentSession: 'root' } }, ctx: agent.ctx };
+  runtime.created(child, runtime.reserveSpawn(exec));
+  // Simulate an unresolved observation, without performing any filesystem write.
+  runtime.swarm.recordWrite('writer', ['<unresolved observation>']);
+  runtime.swarm.end('writer', 'cancelled');
+
+  const state = await board('status');
+  assert.deepEqual(state.tasks.find(task => task.id === 'writer').modifiedFiles, []);
+  assert.equal(state.tasks.find(task => task.id === 'writer').hasUnresolvedWrite, true);
+  await assert.rejects(board('drop', { taskId: 'writer' }), /unresolved write evidence/);
+  assert.equal((await board('drop', { taskId: 'untouched' })).status, 'dropped');
+
+  runtime.abandonSpawn(runtime.reserveSpawn(exec));
+  await assert.rejects(board('drop', { taskId: 'writer' }), /unresolved write evidence/);
+  const restored = createSwarmRuntime();
+  assert.equal(restored.restore('root', cwd, runtime.swarm.journal('root')), true);
+  assert.throws(() => restored.drop('root', { taskId: 'writer' }), /unresolved write evidence/);
+  assert.throws(() => restored.finalize('root'), /incomplete swarm/);
+});
+
 test('tagged and unique tasks acquire leases automatically while PTC writers wait for the program to finish', async t => {
   const { runtime, agent } = await setup(t, 'pp-swarm-full');
   const board = (action, args = {}) => runtime.board(agent, { action, ...args });
