@@ -104,6 +104,7 @@ function makeFixture({
     jsxs: (tag, fields) => ({ tag, ...fields }),
     useState(initial) { return [initial === false ? true : initial, () => {}]; },
     useRef() { return {}; },
+    icon(name) { return { tag: 'svg', name }; },
     useEffect() {},
     useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot(); },
   };
@@ -247,4 +248,20 @@ test('legacy and unavailable session storage retain a same-page preview without 
 test('nonblank work session HUD exposes Handoff Preview without requiring tool or watermark activity', () => {
   assert.match(hudSource, /&& !handoffPreview\) return null/);
   assert.match(hudSource, /handoffPreview && jsx\(HandoffPreview, \{ sessionId: scopedSessionId, scope: handoffScope, modes, t, header: true \}\)/);
+});
+
+test('polished preview hides only the visible source identifier, without changing copy or navigation', async () => {
+  const original = 'From read-only Chat: Test\nOriginal session ID: ' + chat + '\n\nDo not deploy.';
+  const f = makeFixture({ createResponse: reply({ brief: original }) });
+  await f.start();
+  const tree = descendants(f.Preview({ sessionId: work, scope, modes: f.modes, t: x => x }));
+  const trigger = tree.find(x => x['aria-label'] === 'chatHandoffPreview' && x.tag === 'button');
+  const panel = tree.find(x => x.tag === 'section');
+  assert.equal(trigger['aria-controls'], panel.id);
+  const excerpt = tree.find(x => x.tag === 'pre');
+  assert.equal(excerpt.children, 'From read-only Chat: Test\n\nDo not deploy.');
+  tree.find(x => x.children === 'chatHandoffCopy').onClick();
+  assert.deepEqual(f.copies, [original]);
+  tree.find(x => x.children === 'chatHandoffOpenSource').onClick();
+  assert.deepEqual(f.navigation, [work, chat]);
 });
