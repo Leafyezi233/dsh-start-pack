@@ -1,4 +1,3 @@
-// @client-section 2
 function activeMainId(ctx) {
 	const rows = Object.values(ctx.get('sessions')?.list?.getSnapshot()?.byId ?? {}).filter(row => row.retainedBy?.mainView);
 	return rows.length === 1 ? rows[0].id : null;
@@ -582,8 +581,6 @@ function Audit({ policy, native, t }) {
 		],
 	});
 }
-
-// @client-section 4
 function makeElement(doc, tag, text, style = {}) {
 	const node = doc.createElement(tag);
 	if (text != null) node.textContent = text;
@@ -755,7 +752,6 @@ function SwarmPanel({ sessions, t }) {
 	});
 }
 // Model text is data. Only these fixed elements can be emitted.
-// @client-section 6
 function PresetList({ rows, t }) {
 	return jsx('dl', {
 		style: ui.presetGrid,
@@ -831,5 +827,3 @@ function Powerpack({ view, form: propForm, t, status, drawerProps, sharedForm, c
 		],
 	});
 }
-
-// @client-end

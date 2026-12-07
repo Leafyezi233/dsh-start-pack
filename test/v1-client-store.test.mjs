@@ -1,10 +1,11 @@
+import { extractDeclarations } from './client-extract.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {runInNewContext} from 'node:vm';
 import {setImmediate as tick} from 'node:timers/promises';
 const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
-const schedulerSource = source.slice(source.indexOf('function createFrameScheduler('), source.indexOf('function installStyles('));
+const schedulerSource = extractDeclarations(source, ['createFrameScheduler']);
 
 function animationFrames() {
   const pending = new Map();
@@ -99,7 +100,7 @@ test('hero placeholder narrows its scope, discards its own writes and restores d
   const first = composer();
   let currentBar = null;
   const hero = { querySelector: () => currentBar };
-  const placeholderSource = source.slice(source.indexOf('function adaptHeroPlaceholder('), source.indexOf('function BlankModes('));
+  const placeholderSource = extractDeclarations(source, ['adaptHeroPlaceholder']);
   const adapt = runInNewContext(schedulerSource + '\n' + placeholderSource + '\nadaptHeroPlaceholder', {
     MutationObserver, queueMicrotask: fn => tasks.push(fn),
   });
@@ -143,7 +144,7 @@ test('hero placeholder narrows its scope, discards its own writes and restores d
 
 function fixture(routes = {}) {
   const calls=[],timers=new Map(); let next=0;
-  const body=source.slice(source.indexOf('function createSideChatStore(ctx)'),source.indexOf('const cardStyle ='));
+  const body=extractDeclarations(source, ['createSideChatStore']);
   const envelope=(options={})=>({targetSessionId:'main',sideSessionId:'side:1',requestId:'one',running:false,messages:[],tools:[],...options});
   const store=runInNewContext('const NAMESPACE="powerpack";\n'+body+'\ncreateSideChatStore(ctx)',{
     ctx:{get:key=>key==='connection'?{rpc:{call:async(path,name,payload,signal)=>{

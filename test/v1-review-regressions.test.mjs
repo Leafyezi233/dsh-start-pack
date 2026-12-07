@@ -153,6 +153,37 @@ test('scoped verification passes only a disposable writable root and removes it 
   assert.equal(calls.length, 3);
 });
 
+test('scoped verification hints only for permission failures and does not misdiagnose with temp enabled', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'powerpack-verify-hint-'));
+  const previousHome = process.env.DSH_HOME;
+  process.env.DSH_HOME = join(home, 'dsh');
+  t.after(async () => {
+    if (previousHome === undefined) delete process.env.DSH_HOME;
+    else process.env.DSH_HOME = previousHome;
+    await rm(home, { recursive: true, force: true });
+  });
+  const cwd = join(home, 'workspace');
+  await mkdir(cwd);
+  let result;
+  const shell = {
+    sandboxMode: 'read-only',
+    resolve: spec => spec,
+    execute: async () => ({ result: async () => result }),
+  };
+  const services = { shell, sandboxPolicy: { resolve: ({ mode }) => ({ mode }) } };
+  const agent = { session: { header: { cwd } }, ctx: { get: key => services[key] } };
+  const run = useTempDir => runScopedVerification(agent, 'node --test', undefined, { useTempDir });
+  result = { exitCode: 1, stderr: { text: 'x'.repeat(2100) + ' EROFS: read-only file system' } };
+  assert.match((await run(false)).hint, /If the blocked write only needs temporary cache space.*useTempDir: true/);
+  const withTemp = await run(true);
+  assert.match(withTemp.hint, /Stop retrying here.*after writer leases close/);
+  assert.doesNotMatch(withTemp.hint, /temp directory denied|disabled temp/i);
+  result = { exitCode: 1, stderr: 'AssertionError: actual did not equal expected' };
+  assert.equal(Object.hasOwn(await run(false), 'hint'), false);
+  result = { exitCode: 0, stdout: 'test observed EACCES as expected' };
+  assert.equal(Object.hasOwn(await run(true), 'hint'), false);
+});
+
 test('unused pending and cancelled tasks can be dropped, restored and finalized', async t => {
   const { cwd, runtime, agent } = await setup(t, 'pp-swarm-full');
   const board = (action, args = {}) => runtime.board(agent, { action, ...args });

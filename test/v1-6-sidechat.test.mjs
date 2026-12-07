@@ -1,3 +1,4 @@
+import { extractDeclarations } from './client-extract.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFile } from 'node:fs/promises';
@@ -13,7 +14,7 @@ const inRepo = await readFile(new URL('../lib/sidechat.js', import.meta.url)).th
 if (inRepo) {
   ({ createSideChatManager } = await import('../lib/sidechat.js'));
   client = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
-  client = client.slice(client.indexOf('function createSideChatStore(ctx)'), client.indexOf('const cardStyle = {', client.indexOf('function createSideChatStore(ctx)')));
+  client = extractDeclarations(client, ['createSideChatStore']);
 } else {
   const payload = await readFile(new URL('../payload/sidechat-manager.js', import.meta.url), 'utf8');
   const imports = `import { randomUUID } from 'node:crypto';\nconst sideChatObservation = snapshot => ({meta:{hashes:{}},payload:snapshot});\nconst encodeSideChatObservation = JSON.stringify;\nconst redactText=(s,n)=>String(s??'').slice(0,n);\n`;

@@ -1,3 +1,4 @@
+import { extractDeclarations } from './client-extract.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -10,7 +11,7 @@ let host, client, receipts;
 if (inRepo) {
   host = await import('../lib/dot-concierge.js');
   const source = await read('../lib/client.js');
-  client = source.slice(source.indexOf('function dotSubmissionMode('),source.indexOf('function DotWorkerDock('));
+  client = extractDeclarations(source, ['startFencedDotSend', 'dotDeliveryFence', 'createDotRecoveryStore', 'dotCanRouteOrdinary']);
   const runtime = await read('../lib/runtime.js');
   receipts = runtime.slice(runtime.indexOf('function workerInputReceipts('),runtime.indexOf('const childRows = '));
 } else {
@@ -176,7 +177,7 @@ test('recovery store assigns stable monotonic uids for React keys',()=>{
   assert.equal(store.get('d')[0].uid, b.uid);
 });
 test('wing layout uses zero padding inset when collapsed and push width when open on wide screen',async()=>{
-  const wlSource = inRepo ? (await read('../lib/client.js')).slice((await read('../lib/client.js')).indexOf('function mountWingLayout('), (await read('../lib/client.js')).indexOf('function mountSideChat(')) : await read('../payload/wing-layout.js');
+  const wlSource = inRepo ? extractDeclarations(await read('../lib/client.js'), ['createFrameScheduler', 'mountWingLayout']) : await read('../payload/wing-layout.js');
   const makeNode=(attrs={})=>{
     const classes=new Set(), styles=new Map(), listeners=new Map();
     const node={

@@ -108,11 +108,16 @@ test('chat handoff names the source rather than passing a partial oversized requ
   const large = '𐐀'.repeat(2049);
   assert.ok(large.length < 8192 && Buffer.byteLength(large) > 8192);
   source.session.events.push(text('user/message', large + '\nDo not deploy.', 'user'));
-  const { brief, complete } = await handoff(owner, { sourceSessionId: 'chat' });
+  const { brief, complete, hasExcerpt, attachmentsOmitted } = await handoff(owner, { sourceSessionId: 'chat' });
   assert.equal(complete, false);
   assert.match(brief, /Current chat title/);
-  assert.match(brief, /Original session ID: chat\n\nIncomplete handoff \(over 8 KiB\).*full requirements/);
-  assert.doesNotMatch(brief, /𐐀|Do not deploy|First user question|Assistant excerpt/);
+  assert.equal(hasExcerpt, true);
+  assert.equal(attachmentsOmitted, undefined);
+  assert.match(brief, /^⚠️ Note: Incomplete handoff draft .*ID: chat/);
+  assert.match(brief, /First user question[\s\S]*𐐀[\s\S]*long content omitted[\s\S]*Do not deploy/);
+  assert.doesNotMatch(brief, /�|sensitive-|Assistant excerpt/);
+  assert.equal(Buffer.from(brief).toString('utf8'), brief);
+  assert.ok(Buffer.byteLength(brief) <= 8192);
 });
 
 test('disabling SideChat leaves Chat handoff available to an owner or opted-in local peer', async () => {
@@ -185,8 +190,9 @@ test('8 KiB cap counts the whole brief including headings, and drops optional ma
   source.session.events[0].data.content[0].text = '字'.repeat(50);
   const incomplete = await handoff(owner, { sourceSessionId: 'chat' });
   assert.equal(incomplete.complete, false);
-  assert.match(incomplete.brief, /原会话 ID：chat[\s\S]*超过 8 KiB/);
-  assert.doesNotMatch(incomplete.brief, /😀|不要部署/);
+  assert.equal(incomplete.hasExcerpt, true);
+  assert.match(incomplete.brief, /^⚠️ 注意：.*省略了部分超长内容/);
+  assert.match(incomplete.brief, /原会话 ID：chat[\s\S]*😀[\s\S]*不要部署/);
   assert.ok(Buffer.byteLength(incomplete.brief) <= 8192);
 });
 
@@ -197,8 +203,28 @@ test('chat handoff notes references or attachments it cannot transfer', async ()
   source.session.events.push(message);
   const result = await handoff(owner, { sourceSessionId: 'chat' });
   assert.equal(result.complete, false);
-  assert.match(result.brief, /non-text content[\s\S]*Open the original Chat/);
-  assert.doesNotMatch(result.brief, /screenshot|unavailable-in-the-next-session/);
+  assert.equal(result.hasExcerpt, true);
+  assert.equal(result.attachmentsOmitted, true);
+  assert.match(result.brief, /^⚠️ Note: Incomplete handoff draft .*ID: chat/);
+  assert.match(result.brief, /Use the attached screenshot in the draft\.\n\[Attachment or image omitted\]/);
+  assert.doesNotMatch(result.brief, /unavailable-in-the-next-session/);
+});
+
+test('fallback keeps the first and latest written requests amid attachment-only turns', async () => {
+  const { handoff, source } = fixture();
+  const attachment = { type: 'user/message', data: { content: [{ type: 'file', data: 'unavailable-data' }] } };
+  source.session.events = [attachment, text('user/message', 'Original goal.', 'user'),
+    ...Array(150).fill(attachment), text('user/message', '最后，不要部署。', 'user'), ...Array(150).fill(attachment)];
+  const result = await handoff(owner, { sourceSessionId: 'chat' });
+  assert.equal(result.complete, false);
+  assert.equal(result.hasExcerpt, true);
+  assert.match(result.brief, /Original goal[\s\S]*中间省略 \d+ 条[\s\S]*不要部署/);
+  assert.doesNotMatch(result.brief, /unavailable-data/);
+  assert.ok(Buffer.byteLength(result.brief) <= 8192);
+  source.session.events = [attachment];
+  const onlyAttachment = await handoff(owner, { sourceSessionId: 'chat' });
+  assert.equal(onlyAttachment.hasExcerpt, false);
+  assert.equal(onlyAttachment.attachmentsOmitted, true);
 });
 
 const recoverRequest = result => ({ action: 'recover', sessionId: result.sessionId, receiptId: result.receiptId });
