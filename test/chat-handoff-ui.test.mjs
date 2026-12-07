@@ -57,7 +57,10 @@ function makeFixture({
 } = {}) {
   const requests = [], fills = [], copies = [], navigation = [], listeners = new Set(), visibilityListeners = new Set();
   const clock = fakeClock();
+  const toast = { textContent: '', setAttribute(key, value) { this[key] = value; }, remove() {} };
   const document = {
+    body: { append(node) { assert.equal(node, toast); } },
+    createElement() { return toast; },
     visibilityState: 'visible',
     addEventListener(event, cb) { if (event === 'visibilitychange') visibilityListeners.add(cb); },
     removeEventListener(event, cb) { if (event === 'visibilitychange') visibilityListeners.delete(cb); },
@@ -108,10 +111,12 @@ function makeFixture({
     useEffect() {},
     useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot(); },
   };
-  const { modes, Preview } = runInNewContext(helpers + '\n({ modes: createModeActions(ctx), Preview: HandoffPreview })', env);
+  const { modes, Preview } = runInNewContext(helpers + '\n' +
+    'const notice = createHandoffAttachmentToast(ctx, key => key); notice.mount();' +
+    '({ modes: createModeActions(ctx, notice.show), Preview: HandoffPreview })', env);
   modes.authorizeHandoff(statusScope);
   return {
-    modes, Preview, clock, fills, copies, navigation, requests, storage, setActive,
+    modes, Preview, clock, fills, copies, navigation, requests, storage, setActive, toast,
     setHidden() { document.visibilityState = 'hidden'; for (const f of visibilityListeners) f(); },
     notice: id => modes.handoffNotice(id, statusScope),
     start: () => modes.continueInWork(chat, statusScope),
@@ -303,4 +308,48 @@ test('warned partial drafts are inserted only into the empty target and recover 
   const occupied = makeFixture({ createResponse: response, draftPresent: true });
   await occupied.start();
   assert.deepEqual(occupied.fills, []);
+});
+
+
+test('attachment handoff shows a brief status only in its new Work window and not on refresh', async () => {
+  const withAttachment = reply({ complete: false, hasExcerpt: true, attachmentsOmitted: true });
+  const f = makeFixture({ createResponse: withAttachment, projectionDelay: 150, composerReadyAt: 300 });
+  const pending = f.start();
+  assert.equal(f.start(), pending, 'duplicate clicks reuse the one request');
+  await flush();
+  f.clock.advance(149);
+  assert.equal(f.toast.textContent, '');
+  f.clock.advance(151);
+  await pending;
+  assert.equal(f.toast.role, 'status');
+  assert.equal(f.toast.textContent, 'chatHandoffAttachmentsOmitted');
+  assert.deepEqual(f.fills, [brief]);
+  const recovered = makeFixture({ storage: f.storage, initial: work, recoverResponse: withAttachment });
+  await recovered.modes.recoverHandoff(work, scope);
+  assert.equal(recovered.toast.textContent, '');
+  f.clock.advance(4000);
+  assert.equal(f.toast.textContent, '');
+});
+
+test('text-only and cancelled handoffs never show an attachment toast', async () => {
+  const long = makeFixture({ createResponse: reply({ complete: false, hasExcerpt: true }) });
+  await long.start();
+  assert.equal(long.toast.textContent, '');
+  const gate = Promise.withResolvers();
+  const cancelled = makeFixture({ createGate: gate.promise, createResponse: reply({ attachmentsOmitted: true }) });
+  const pending = cancelled.start();
+  await flush();
+  cancelled.setActive(other);
+  gate.resolve();
+  await pending;
+  assert.equal(cancelled.toast.textContent, '');
+});
+
+test('attachment-only handoff shows status without filling or moving focus, and clears on navigation', async () => {
+  const f = makeFixture({ createResponse: reply({ complete: false, hasExcerpt: false, attachmentsOmitted: true }) });
+  await f.start();
+  assert.equal(f.toast.textContent, 'chatHandoffAttachmentsOmitted');
+  assert.deepEqual(f.fills, []);
+  f.setActive(other);
+  assert.equal(f.toast.textContent, '');
 });

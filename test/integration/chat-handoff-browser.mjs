@@ -81,6 +81,14 @@ try{
  const composer=page.locator('[data-composer-card] [contenteditable="true"]');
  await until(async()=> (await composer.innerText()).includes('Important: do not deploy anything.'),'middle user instruction missing from real draft');
  const actual=await composer.innerText();
+ const attachmentToast = page.locator('.pp-handoff-toast');
+ const notice = 'Images and attachments weren’t transferred.';
+ if (partial) {
+   await until(async () => (await attachmentToast.textContent()) === notice, 'missing attachment handoff toast');
+   assert.equal(await attachmentToast.getAttribute('role'), 'status');
+ } else {
+   assert.equal(await attachmentToast.textContent(), '');
+ }
  assert(actual.indexOf('do not deploy')<actual.indexOf('Proceed with'));
  if (partial) {
    // The Han fixture selects the localized draft, including both omission reasons.
@@ -101,6 +109,7 @@ try{
  await page.getByRole('button',{name:'Handoff preview',exact:true}).click();
  await page.getByRole('button',{name:'Restore preview',exact:true}).click();
  await page.locator('pre').filter({hasText:'Important: do not deploy anything.'}).waitFor();
+ assert.equal(await attachmentToast.textContent(), '', 'restoring the preview does not re-show the toast');
  assert(!root.agents.get(workId).session.ownEvents().some(x=>x.type==='user/message'));
  console.log('PASS real DSH ' + version + ': same-tab refresh restores ' + mode + ' preview on explicit click, never sends.');
 } finally{await browser.close();await root.lifecycle?.dispose?.();}

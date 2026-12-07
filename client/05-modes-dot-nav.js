@@ -30,7 +30,37 @@ function usePopoverDismiss(open, container, trigger, setOpen) {
 	}, [open, container, trigger, setOpen]);
 }
 
-function createModeActions(ctx) {
+function createHandoffAttachmentToast(ctx, t) {
+	let node, target, timer;
+	function clear() {
+		clearTimeout(timer);
+		target = undefined;
+		if (node) node.textContent = '';
+	}
+	return {
+		mount() {
+			const doc = globalThis.document;
+			if (!doc?.body) return;
+			node = doc.createElement('div');
+			node.className = 'pp-handoff-toast';
+			node.setAttribute('role', 'status');
+			doc.body.append(node);
+			const unsubscribe = ctx.get('sessions')?.list?.subscribe?.(() => {
+				if (target && activeMainId(ctx) !== target) clear();
+			});
+			return () => { unsubscribe?.(); clear(); node.remove(); node = undefined; };
+		},
+		show(sessionId) {
+			if (!node || activeMainId(ctx) !== sessionId) return;
+			clear();
+			target = sessionId;
+			node.textContent = t('chatHandoffAttachmentsOmitted');
+			timer = setTimeout(clear, 4000);
+		},
+	};
+}
+
+function createModeActions(ctx, showAttachmentToast) {
 	const selected = new Map();
 	const handoffNotices = new Map(), handoffListeners = new Set();
 	const handoffRequests = new Map(), recoveryRequests = new Map();
@@ -158,7 +188,7 @@ function createModeActions(ctx) {
 	}
 	function openAndFillHandoff(v, route, isCurrent) {
 		return new Promise(resolve => {
-			let opened = false, settled = false;
+			let opened = false, settled = false, announced = false;
 			const finish = result => {
 				if (settled) return;
 				settled = true;
@@ -170,6 +200,11 @@ function createModeActions(ctx) {
 				const active = route.read();
 				if (!isCurrent() || route.cancelled()) return finish(false);
 				if (!opened || active !== v.sessionId) return;
+				if (!announced && v.attachmentsOmitted === true) {
+					announced = true;
+					// Notification failures must never interfere with the work draft.
+					try { showAttachmentToast?.(v.sessionId); } catch {}
+				}
 				if (!v.complete && !v.hasExcerpt) return finish(false);
 				let draftPresent = false;
 				try {

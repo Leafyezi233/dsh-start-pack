@@ -331,6 +331,13 @@ function installStyles() {
 		.pp-hud-panel li small { display: block; color: var(--dsw-alias-label-secondary); }
 		.pp-hud-panel progress { max-width: 75%; accent-color: ${primary}; }
 
+		.pp-handoff-toast { box-sizing: border-box; position: fixed; z-index: 1000; pointer-events: none;
+			inset-block-start: max(60px, env(safe-area-inset-top)); inset-inline: 12px; margin-inline: auto;
+			inline-size: max-content; max-inline-size: calc(100vw - 24px); padding: 9px 14px;
+			border: ${border}; border-radius: var(--dsw-radius-md, 12px); background: ${canvas};
+			color: var(--dsw-alias-label-primary, CanvasText); font-size: 13px; line-height: 1.4;
+			box-shadow: 0 5px 18px rgba(0,0,0,.15); overflow-wrap: anywhere; }
+		.pp-handoff-toast:empty { opacity: 0; }
 		.pp-handoff { box-sizing: border-box; min-inline-size: 0; max-inline-size: 100%; }
 		.pp-handoff-header { position: relative; }
 		.pp-handoff-trigger, .pp-handoff-action { box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px;

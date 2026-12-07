@@ -2,7 +2,8 @@ function apply(ctx) {
 	const t = ctx.locale.bind(LOCALE);
 	const status = statusStore(ctx);
 	const sidechat = createSideChatStore(ctx);
-	const modes = createModeActions(ctx);
+	const attachmentToast = createHandoffAttachmentToast(ctx, t);
+	const modes = createModeActions(ctx, attachmentToast.show);
 	const dot = createDotNavigation(ctx);
 	const recovery = createDotRecoveryStore();
 	const fillComposer = (text, options) => fillMainComposer(ctx, text, options);
@@ -15,6 +16,7 @@ function apply(ctx) {
 		Object.fromEntries(Object.entries(translations).map(([key, texts]) => [key, texts[index]]));
 	ctx.effect(installStyles, 'powerpack: UI styles');
 	ctx.effect(() => ctx.locale.register(LOCALE, { en: messages(0), zh: messages(1) }), 'powerpack: locales');
+	ctx.effect(attachmentToast.mount, 'powerpack: handoff attachment toast');
 	function register(name, options, component) {
 		try {
 			return ctx.slots.inject(name, () => ctx.slots.register({ name, locale: LOCALE, ...options }, component));

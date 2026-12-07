@@ -108,10 +108,11 @@ test('chat handoff names the source rather than passing a partial oversized requ
   const large = '𐐀'.repeat(2049);
   assert.ok(large.length < 8192 && Buffer.byteLength(large) > 8192);
   source.session.events.push(text('user/message', large + '\nDo not deploy.', 'user'));
-  const { brief, complete, hasExcerpt } = await handoff(owner, { sourceSessionId: 'chat' });
+  const { brief, complete, hasExcerpt, attachmentsOmitted } = await handoff(owner, { sourceSessionId: 'chat' });
   assert.equal(complete, false);
   assert.match(brief, /Current chat title/);
   assert.equal(hasExcerpt, true);
+  assert.equal(attachmentsOmitted, undefined);
   assert.match(brief, /^⚠️ Note: Incomplete handoff draft .*ID: chat/);
   assert.match(brief, /First user question[\s\S]*𐐀[\s\S]*long content omitted[\s\S]*Do not deploy/);
   assert.doesNotMatch(brief, /�|sensitive-|Assistant excerpt/);
@@ -203,6 +204,7 @@ test('chat handoff notes references or attachments it cannot transfer', async ()
   const result = await handoff(owner, { sourceSessionId: 'chat' });
   assert.equal(result.complete, false);
   assert.equal(result.hasExcerpt, true);
+  assert.equal(result.attachmentsOmitted, true);
   assert.match(result.brief, /^⚠️ Note: Incomplete handoff draft .*ID: chat/);
   assert.match(result.brief, /Use the attached screenshot in the draft\.\n\[Attachment or image omitted\]/);
   assert.doesNotMatch(result.brief, /unavailable-in-the-next-session/);
@@ -220,7 +222,9 @@ test('fallback keeps the first and latest written requests amid attachment-only 
   assert.doesNotMatch(result.brief, /unavailable-data/);
   assert.ok(Buffer.byteLength(result.brief) <= 8192);
   source.session.events = [attachment];
-  assert.equal((await handoff(owner, { sourceSessionId: 'chat' })).hasExcerpt, false);
+  const onlyAttachment = await handoff(owner, { sourceSessionId: 'chat' });
+  assert.equal(onlyAttachment.hasExcerpt, false);
+  assert.equal(onlyAttachment.attachmentsOmitted, true);
 });
 
 const recoverRequest = result => ({ action: 'recover', sessionId: result.sessionId, receiptId: result.receiptId });

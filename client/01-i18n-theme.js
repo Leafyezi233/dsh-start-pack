@@ -39,6 +39,7 @@ const translations = {
 	chatHandoffManual: ['Review or copy the excerpt before using it.', '请先核对摘录，需要时再复制。'],
 	chatHandoffFilled: ['The excerpt is ready in the draft. Review before sending.', '交接摘录已填入草稿，请核对后再发送。'],
 	chatHandoffIncomplete: ['Incomplete context. Read the original Chat before starting work.', '上下文不完整，请先看原聊天再开始工作。'],
+	chatHandoffAttachmentsOmitted: ['Images and attachments weren’t transferred.', '图片和附件未转移。'],
 	chatHandoffPreview: ['Handoff preview', '交接预览'],
 	chatHandoffFrom: ['From Chat', '来自原聊天'],
 	chatHandoffReadOriginal: ['Read the original', '需查看原聊天'],
