@@ -1,3 +1,4 @@
+import { extractDeclarations } from './client-extract.mjs';
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -216,10 +217,7 @@ test("Markdown builds inert text and its limited formatting with DOM nodes", () 
   const source = read(manifest.exports["./client"]);
   assert.doesNotMatch(source, /\b(?:innerHTML|outerHTML|insertAdjacentHTML|dangerouslySetInnerHTML)\b/);
   assert.doesNotMatch(source, /[💬🛠✦⚙▾↑■●]/u);
-  const start = source.indexOf("function makeElement(");
-  const markdown = source.indexOf("function renderMarkdown(");
-  const context = runInNewContext(source.slice(start, source.indexOf("function mountGauge", start))
-    + source.slice(markdown, source.indexOf("const chipKeys", markdown)) + "\n({renderMarkdown})");
+  const context = runInNewContext(extractDeclarations(source, ["makeElement", "renderMarkdown"]) + "\n({renderMarkdown})");
   const node = tag => ({
     tag,
     children: [],

@@ -1,3 +1,4 @@
+import { extractDeclarations } from './client-extract.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
@@ -7,7 +8,8 @@ let host, client;
 if(fromRepo){
   host=await import('../lib/dot-concierge.js');
   client=await readFile(new URL('../lib/client.js',import.meta.url),'utf8');
-  client=client.slice(client.indexOf('function dotSubmissionMode('),client.indexOf('function DotWorkerDock('));
+  client=extractDeclarations(client, ['dotSubmissionMode', 'dotQueueText', 'withdrawDotQueue', 'createDotRecoveryStore',
+    'dotNativeContext', 'dotCanRouteOrdinary', 'dotCanRoute', 'dotNativeSendButton']);
 }else{
   const source=await readFile(new URL('../payload/dot-turn-host.js',import.meta.url),'utf8');
   host=await import('data:text/javascript;base64,'+Buffer.from('const sessionEvents=s=>s.events;\n'+source).toString('base64'));

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { access, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 function* toolCalls(calls) {
   for (const [index, [name, args]] of calls.entries()) {
@@ -198,6 +198,50 @@ function assertVerifierShell(result) {
 const verifyCommand = 'node --test verifier.test.cjs';
 const verifierSource = "require('node:test')('read-only verification fixture', () => require('node:assert/strict').equal(2 * 3, 6));\n";
 
+const tempVerifyCommand = 'node --test verifier-temp.test.cjs';
+const tempVerifierSource = `
+const { writeFileSync } = require('node:fs');
+const { join } = require('node:path');
+const assert = require('node:assert/strict');
+require('node:test')('scoped verifier temp root is disposable and the workspace stays read-only', () => {
+  let workspaceError;
+  try { writeFileSync('must-remain-absent.tmp', 'fixture', { flag: 'wx' }); }
+  catch (error) { workspaceError = error; }
+  assert.match(workspaceError?.code ?? '', /^(EROFS|EACCES|EPERM)$/);
+  const dir = process.env.TMPDIR;
+  assert.ok(dir, 'native shell did not receive TMPDIR');
+  try { writeFileSync(join(dir, 'fixture.cache'), 'ok', { flag: 'wx' }); }
+  catch (error) { console.log('POWERPACK_VERIFY_TMP_DENIED', error.code); throw error; }
+  console.log('POWERPACK_VERIFY_TMP_USED ' + Buffer.from(dir).toString('base64url'));
+});
+`;
+async function assertTempVerification(result, workspace) {
+  assert.ok(result, 'The verifier did not try useTempDir');
+  await assert.rejects(access(join(workspace, 'must-remain-absent.tmp')), { code: 'ENOENT' });
+  const base = join(process.env.DSH_HOME, 'powerpack', 'verify-tmp');
+  const leftovers = await readdir(base).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return [];
+  });
+  assert.deepEqual(leftovers, [], 'scoped verification did not remove its temporary directory');
+  if (result.value?.ok && !result.isError) {
+    const match = /POWERPACK_VERIFY_TMP_USED ([A-Za-z0-9_-]+)/.exec(result.value.stdout);
+    assert.ok(match, 'actual native subprocess did not confirm its temp write');
+    const dir = Buffer.from(match[1], 'base64url').toString('utf8');
+    assert.equal(dirname(dir), await realpath(base));
+    await assert.rejects(access(dir), { code: 'ENOENT' });
+    assert.ok(!Object.hasOwn(result.value, 'hint'));
+    return 'passed';
+  }
+  if (result.isError) {
+    assert.match(JSON.stringify(result.content), /no sandbox backend is usable on this host|bwrap:.*(?:permitted|namespace)/i);
+    return 'unavailable';
+  }
+  assert.match(result.value?.stdout ?? '', /POWERPACK_VERIFY_TMP_DENIED (?:EROFS|EACCES|EPERM)/);
+  assert.match(result.value?.hint ?? '', /Stop retrying here.*after writer leases close/);
+  return 'host kept temporary paths read-only';
+}
+
 export async function verifySwarm(root, fromHost, cwd) {
   const { LlmAdapter } = await fromHost('@deepseek-ai/dsh-llm');
   const { legacy, use: useNative, ptc } = await nativeTransport(root, fromHost);
@@ -227,6 +271,7 @@ export async function verifySwarm(root, fromHost, cwd) {
 
   await mkdir(workspace);
   await writeFile(join(workspace, 'verifier.test.cjs'), verifierSource);
+  await writeFile(join(workspace, 'verifier-temp.test.cjs'), tempVerifierSource);
 
   class SwarmFixture extends LlmAdapter {
     async *stream(options) {
@@ -261,16 +306,20 @@ export async function verifySwarm(root, fromHost, cwd) {
           return;
         }
         if (results.length === 1) {
+          yield* toolCalls([board('verify', { command: tempVerifyCommand, useTempDir: true })]);
+          return;
+        }
+        if (results.length === 2) {
           yield* toolCalls([read(first), read(second)]);
           return;
         }
-        if (results.length === 3 && results.slice(1).every(result => !result.isError) &&
-            hasText(results[1], artifact.first) && hasText(results[2], artifact.second)) {
+        if (results.length === 4 && results.slice(2).every(result => !result.isError) &&
+            hasText(results[2], artifact.first) && hasText(results[3], artifact.second)) {
           yield* toolCalls([report('first', 'passed'), report('second', 'passed')]);
           return;
         }
       }
-      if (task === 'verify' && results.length === 5) {
+      if (task === 'verify' && results.length === 6) {
         verifierReported.resolve();
         await releaseVerifier.promise;
       }
@@ -432,6 +481,10 @@ export async function verifySwarm(root, fromHost, cwd) {
     await waitFor('verify');
     const verifiedWithShell = resultsByTask.get('verify').find(({ name, args }) => name === 'swarm_board' && args.action === 'verify');
     const shell = assertVerifierShell(verifiedWithShell?.result);
+    const usedTemp = resultsByTask.get('verify').find(({ name, args }) => name === 'swarm_board' &&
+      args.action === 'verify' && args.useTempDir === true);
+    const temp = await assertTempVerification(usedTemp?.result, workspace);
+    console.log('Native verifier useTempDir: ' + temp + '. Workspace remained unchanged; disposable root was cleaned.');
 
     assert.equal(resultsByTask.get('verify').filter(({ name, args, result }) =>
       name === 'swarm_board' && args.action === 'report' && !result.isError).length, 2);

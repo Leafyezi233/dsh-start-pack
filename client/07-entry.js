@@ -1,4 +1,3 @@
-// @client-section 13
 function apply(ctx) {
 	const t = ctx.locale.bind(LOCALE);
 	const status = statusStore(ctx);
@@ -193,4 +192,3 @@ return {
 		'conversation',
 	],
 };
-// @client-end

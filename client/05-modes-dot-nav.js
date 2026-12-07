@@ -1,4 +1,3 @@
-// @client-section 7
 const dotPanelId = 'powerpack-dot';
 const validDotId = (id) => typeof id === 'string' && /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(id);
 const selectablePresets = new Set(['pp-chat', ...[...primaryPresets, ...specializedPresets].map(([id]) => id)]);
@@ -132,7 +131,7 @@ function createModeActions(ctx) {
 		if (!result?.ok || v?.accepted !== true || !validDotId(v.sessionId) || !validDotId(v.sourceSessionId) ||
 			!handoffPresets.has(v.targetPreset) || typeof v.brief !== 'string' || typeof v.complete !== 'boolean')
 			return null;
-		return v;
+		return { ...v, hasExcerpt: typeof v.hasExcerpt === 'boolean' ? v.hasExcerpt : v.complete };
 	}
 	const hidden = () => globalThis.document?.visibilityState === 'hidden';
 	function observeHandoffRoute(source) {
@@ -171,7 +170,7 @@ function createModeActions(ctx) {
 				const active = route.read();
 				if (!isCurrent() || route.cancelled()) return finish(false);
 				if (!opened || active !== v.sessionId) return;
-				if (!v.complete) return finish(false);
+				if (!v.complete && !v.hasExcerpt) return finish(false);
 				let draftPresent = false;
 				try {
 					const added = fillMainComposer(ctx, v.brief, { append: true, requireEmpty: true, expectedSessionId: v.sessionId,
@@ -205,7 +204,7 @@ function createModeActions(ctx) {
 				throw result?.error ?? new Error('Chat handoff unavailable');
 			cacheSelection(v.sessionId, v.targetPreset);
 			const canRecover = rememberHandoffRef(v.sessionId, v.receiptId);
-			const row = { sessionId: v.sessionId, sourceSessionId, brief: v.brief, complete: v.complete, canRecover, manual: true };
+			const row = { sessionId: v.sessionId, sourceSessionId, brief: v.brief, complete: v.complete, hasExcerpt: v.hasExcerpt, canRecover, manual: true };
 			setHandoffNotice(v.sessionId, row);
 			route.target(v.sessionId);
 			if (!route.cancelled() && activeMainId(ctx) === sourceSessionId &&
@@ -237,7 +236,7 @@ function createModeActions(ctx) {
 				return;
 			}
 			setHandoffNotice(sessionId, { sessionId, sourceSessionId: v.sourceSessionId, brief: v.brief,
-				complete: v.complete, canRecover: true, manual: true });
+				complete: v.complete, hasExcerpt: v.hasExcerpt, canRecover: true, manual: true });
 		} catch {
 			if (isCurrent()) setHandoffNotice(sessionId, { ...ref, error: 'chatHandoffRestoreFailed' });
 		}
@@ -308,9 +307,14 @@ function HandoffPreview({ sessionId, scope, modes, t, header = false }) {
 	// Hide the machine identifier in the visible excerpt. The original draft and
 	// explicit copy still carry the untouched source reference.
 	const lines = row.brief?.split('\n') ?? [];
-	if (row.sourceSessionId && [`原会话 ID：${row.sourceSessionId}`, `Original session ID: ${row.sourceSessionId}`].includes(lines[1]))
-		lines.splice(1, 1);
-	const visibleText = row.brief && row.complete ? lines.join('\n') : '';
+	if (row.sourceSessionId) {
+		const index = row.complete ? 1 : 3;
+		if ([`原会话 ID：${row.sourceSessionId}`, `Original session ID: ${row.sourceSessionId}`].includes(lines[index]))
+			lines.splice(index, 1);
+		if (!row.complete && lines[0]?.startsWith('⚠️ ')) lines[0] = lines[0]
+			.replace(`（ID：${row.sourceSessionId}）`, '').replace(` (ID: ${row.sourceSessionId})`, '');
+	}
+	const visibleText = row.brief && (row.complete || row.hasExcerpt) ? lines.join('\n') : '';
 	return jsxs('div', { ref: container, className: 'pp-handoff' + (header ? ' pp-handoff-header' : ''), children: [
 		jsxs('button', { ref: trigger, type: 'button', className: 'pp-handoff-trigger', 'aria-expanded': open, 'aria-controls': panelId,
 			'aria-label': t('chatHandoffPreview'), onClick: () => { setFeedback(''); setOpen(!open); },
@@ -326,7 +330,7 @@ function HandoffPreview({ sessionId, scope, modes, t, header = false }) {
 					row.brief && row.sourceSessionId && row.sourceSessionId !== sessionId && jsx('button', { ref: originalButton, type: 'button',
 						className: 'pp-handoff-action' + (row.complete ? '' : ' pp-action-primary'),
 						onClick: () => void navigate(row.sourceSessionId), children: t('chatHandoffOpenSource') }),
-					row.brief && row.complete && row.sessionId !== sessionId && jsx('button', { type: 'button', className: 'pp-handoff-action',
+					row.brief && (row.complete || row.hasExcerpt) && row.sessionId !== sessionId && jsx('button', { type: 'button', className: 'pp-handoff-action',
 						onClick: () => void navigate(row.sessionId), children: t('chatHandoffOpenWork') }),
 					row.receiptId && !row.brief && jsx('button', { type: 'button', className: 'pp-handoff-action', disabled: row.restoring,
 						onClick: () => { restoringFocus.current = true; void modes.recoverHandoff(row.sessionId, scope); },
@@ -694,7 +698,6 @@ function BlankModes({ sessionId, sessionOpen, modes, dot, status, t, fillCompose
 }
 
 // Dot uses the native SessionInput and native queue; no second message inbox.
-// @client-section 9
 function ModeDock({ session, modes, dot, status, t, fillComposer }) {
 	const dotId = useSyncExternalStore(dot.subscribe, dot.getSnapshot);
 	if (dotId === undefined || !session?.blank || session.sessionId === dotId) return null;
@@ -807,5 +810,3 @@ const taskVerdict = (task) =>
 			: task.status === 'completed'
 				? 'unverified'
 				: 'pending';
-
-// @client-end

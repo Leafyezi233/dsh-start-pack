@@ -1,4 +1,3 @@
-// @client-section 8
 function dotSubmissionMode(running, accelerated = false) {
 	return running && !accelerated ? 'steer' : 'queue';
 }
@@ -503,7 +502,6 @@ function ActiveDotWorkerDock({ dot, dotId, status, t }) {
 		feedback && jsxs('small', { role: 'status', children: [t(feedback), ' ', jsx('button', { type: 'button', onClick: () => setFeedback(''), children: t('close') })] }),
 	] });
 }
-// @client-section 10
 function SessionHud({ useSession, useSessions, scopedSessionId, status, t, fillComposer, modes }) {
 	const blank = useSession((session) => session?.blank);
 	const preset = useSessions((sessions) => sessions.byId[scopedSessionId]?.projectionValues?.agentPreset);
@@ -715,8 +713,6 @@ function assistantWhale(size) {
 	try { FishLogo = require('@deepseek-ai/dsh-client-ui-primitives').FishLogo; } catch {}
 	return FishLogo ? jsx(FishLogo, { size }) : icon('spark');
 }
-
-// @client-section 12
 function AssistantIdentity({ ctx, dot, scopedSessionId, t }) {
 	const id = useSyncExternalStore(dot.subscribe, dot.getSnapshot);
 	if (!id || id !== scopedSessionId) return null;
@@ -1025,5 +1021,3 @@ function DotMemory({ dot, scopedSessionId, t }) {
 		],
 	});
 }
-
-// @client-end

@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
-const [installPrefix, playwrightPrefix, chromiumPath] = process.argv.slice(2);
+const [installPrefix, playwrightPrefix, chromiumPath, mode = 'complete'] = process.argv.slice(2);
 assert(installPrefix, 'Pass the directory of the standalone DSH npm installation');
 const repo=process.env.POWERPACK_TEST_BUNDLE ?? fileURLToPath(new URL('../../',import.meta.url)), cli=resolve(installPrefix);
 const base=(await import('node:os')).tmpdir();
@@ -45,8 +45,20 @@ await native.create({sessionId:id,workspaceId:workspace.id,agentPreset:'pp-chat'
 await native.rename({sessionId:id,title:'R2 handoff acceptance'});
 const source=root.agents.get(id);
 const {createUserMessage}=await host('@deepseek-ai/dsh-llm');
-for(const [i,text] of ['Draft a brief release note.','Important: do not deploy anything.','Proceed with the proposal.'].entries()){
- source.followup(createUserMessage({content:[{type:'text',text}],source:{kind:'user',rpcId:randomUUID()}}));
+assert.ok(['complete', 'partial'].includes(mode));
+const partial = mode === 'partial';
+const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGMwaj/1HwAE9QKDQZwlIAAAAABJRU5ErkJggg==';
+const image = partial && await root.get('attachments').saveImage({
+ data: Buffer.from(png, 'base64'), mediaType: 'image/png', name: 'handoff-private-fixture.png',
+});
+const first = [{ type: 'text', text: 'Draft a brief release note.' }, ...(image ? [{ type: 'image', attachment: image }] : [])];
+const restriction = 'Important: do not deploy anything.';
+const turns = [first,
+ [{ type: 'text', text: partial ? 'Long log opens here.\\n' + '測😀'.repeat(2200) + '\\n' + restriction : restriction }],
+ [{ type: 'text', text: 'Proceed with the proposal.' }],
+];
+for(const [i,content] of turns.entries()){
+ source.followup(createUserMessage({content,source:{kind:'user',rpcId:randomUUID()}}));
  await until(()=>source.session.ownEvents().filter(e=>e.type==='assistant/message').length>=i+1&&source.status!=='running','source fixture did not settle');
 }
 const url0='http://127.0.0.1:'+root.webServer.port+'/';
@@ -70,10 +82,18 @@ try{
  await until(async()=> (await composer.innerText()).includes('Important: do not deploy anything.'),'middle user instruction missing from real draft');
  const actual=await composer.innerText();
  assert(actual.indexOf('do not deploy')<actual.indexOf('Proceed with'));
+ if (partial) {
+   // The Han fixture selects the localized draft, including both omission reasons.
+   assert.match(actual, /^⚠️ 注意：.*图片\/附件.*超长内容/);
+   assert.match(actual, /此处原有图片或附件未带入[\s\S]*Long log opens here[\s\S]*此处省略超长内容/);
+   assert.ok(Buffer.byteLength(actual) <= 8192);
+   assert.doesNotMatch(actual, /handoff-private-fixture|iVBORw0K/);
+ }
+
  const workId=await page.locator('[data-conversation-content]:visible').getAttribute('data-conversation-session');
  assert.notEqual(workId,id);
  assert(!root.agents.get(workId).session.ownEvents().some(x=>x.type==='user/message'));
- console.log('PASS real DSH 0.2.2 rc5: preserved middle restriction in correct, unsent work draft');
+ console.log('PASS real DSH ' + version + ': correct and unsent ' + mode + ' handoff draft.');
  await page.reload();
  const work=page.locator('[data-row-key="session:'+workId+'"]');
  if(await project.getAttribute('aria-expanded')==='false')await project.click();
@@ -82,6 +102,6 @@ try{
  await page.getByRole('button',{name:'Restore preview',exact:true}).click();
  await page.locator('pre').filter({hasText:'Important: do not deploy anything.'}).waitFor();
  assert(!root.agents.get(workId).session.ownEvents().some(x=>x.type==='user/message'));
- console.log('PASS real DSH 0.2.2 rc5: same-tab refresh restores preview on explicit click, never sends');
+ console.log('PASS real DSH ' + version + ': same-tab refresh restores ' + mode + ' preview on explicit click, never sends.');
 } finally{await browser.close();await root.lifecycle?.dispose?.();}
 setTimeout(()=>process.exit(0),120);

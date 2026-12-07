@@ -3,8 +3,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const modesSource = await readFile(new URL('../client/04-modes-dot-nav.js', import.meta.url), 'utf8');
-const hudSource = await readFile(new URL('../client/05-dot-rail-hud.js', import.meta.url), 'utf8');
+const modesSource = await readFile(new URL('../client/05-modes-dot-nav.js', import.meta.url), 'utf8');
+const hudSource = await readFile(new URL('../client/06-dot-rail-hud.js', import.meta.url), 'utf8');
 const start = modesSource.indexOf('const validDotId');
 const end = modesSource.indexOf('function createDotNavigation');
 const helpers = modesSource.slice(start, end);
@@ -277,4 +277,30 @@ test('incomplete handoff offers the original chat as the only primary action', a
   assert.deepEqual(f.navigation, [work, chat]);
   assert.deepEqual(f.fills, []);
   assert.deepEqual(f.copies, []);
+});
+
+
+test('warned partial drafts are inserted only into the empty target and recover to preview only', async () => {
+  const partial = '⚠️ Note: Incomplete handoff draft (attachment omitted). Check the original Chat (ID: ' + chat + ') before sending.\n\nTitle\nOriginal session ID: ' + chat + '\n\nDo not deploy.';
+  const response = reply({ complete: false, hasExcerpt: true, brief: partial });
+  const f = makeFixture({ createResponse: response });
+  await f.start();
+  assert.deepEqual(f.fills, [partial]);
+  assert.deepEqual(f.copies, []);
+  assert.doesNotMatch(f.storage.get(key), /Do not deploy/);
+  const tree = descendants(f.Preview({ sessionId: work, scope, modes: f.modes, t: x => x }));
+  assert.ok(tree.some(x => x.children === 'chatHandoffIncomplete'));
+  assert.match(tree.find(x => x.children === 'chatHandoffOpenSource').className, /pp-action-primary/);
+  assert.match(tree.find(x => x.tag === 'pre').children, /^⚠️ Note:[\s\S]*Do not deploy/);
+  assert.ok(!tree.find(x => x.tag === 'pre').children.includes(chat));
+  tree.find(x => x.children === 'chatHandoffCopy').onClick();
+  assert.deepEqual(f.copies, [partial]);
+  const recovered = makeFixture({ storage: f.storage, initial: work, recoverResponse: response });
+  await recovered.modes.recoverHandoff(work, scope);
+  assert.equal(recovered.notice(work).hasExcerpt, true);
+  assert.deepEqual(recovered.fills, []);
+  assert.deepEqual(recovered.copies, []);
+  const occupied = makeFixture({ createResponse: response, draftPresent: true });
+  await occupied.start();
+  assert.deepEqual(occupied.fills, []);
 });
