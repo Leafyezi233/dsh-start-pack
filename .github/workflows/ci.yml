@@ -26,4 +26,9 @@ jobs:
       - run: npm ci --legacy-peer-deps
       - run: npm test
       - if: matrix.os == 'ubuntu-latest'
-        run: npm pack --dry-run
+        run: |
+          npm pack --dry-run --json | node -e "
+            const data = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+            const leaked = data[0].files.filter((f) => f.path.startsWith('optional-skills/'));
+            if (leaked.length) { console.error('Leaked optional skills:', leaked); process.exit(1); }
+          "

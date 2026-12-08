@@ -4,15 +4,15 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { extractDeclarations } from './client-extract.mjs';
 
-test('HOST_DOM centralizes host selectors and probeHostSurface reports available anchors safely', async () => {
+test('HOST_DOM escapes sessionId selectors and probeHostSurface handles querySelector errors safely', async () => {
   const source = await readFile(new URL('../lib/client.js', import.meta.url), 'utf8');
   const { HOST_DOM, probeHostSurface } = runInNewContext(
-    extractDeclarations(source, ['HOST_DOM', 'probeHostSurface']) + '\n({ HOST_DOM, probeHostSurface })'
+    extractDeclarations(source, ['escapeAttrValue', 'HOST_DOM', 'probeHostSurface']) + '\n({ HOST_DOM, probeHostSurface })'
   );
 
   assert.equal(Object.isFrozen(HOST_DOM), true);
   assert.equal(HOST_DOM.sessionContent('s-1'), '[data-conversation-content][data-conversation-session="s-1"]');
-  assert.equal(HOST_DOM.sessionChatFlow('s-1'), '[data-conversation-session="s-1"] [data-chat-flow]');
+  assert.equal(HOST_DOM.sessionContent('a"b\\c'), '[data-conversation-content][data-conversation-session="a\\"b\\\\c"]');
   assert.deepEqual({ ...probeHostSurface(null, 's-1') }, {
     available: false,
     conversationContent: false,
@@ -21,6 +21,10 @@ test('HOST_DOM centralizes host selectors and probeHostSurface reports available
     rightbarCol: false,
     chatFlow: false,
   });
+
+  // Must not throw even if host querySelector throws SyntaxError
+  const throwingDoc = { querySelector() { throw new SyntaxError('invalid selector'); } };
+  assert.equal(probeHostSurface(throwingDoc, 'bad').available, false);
 
   const seen = [];
   const doc = {

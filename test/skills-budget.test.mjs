@@ -62,7 +62,7 @@ test('all specialized bundled skills have valid frontmatter and fit the content 
 test('optional opt-in skills have valid frontmatter and stay outside the npm bundle', async (t) => {
   const optionalRoot = new URL('../optional-skills/', import.meta.url);
   const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.ok(!pkg.files.some((entry) => entry.startsWith('optional-skills')), 'optional-skills must stay outside npm package files');
+  assert.ok(!pkg.files.some((entry) => /^(?:\.\/)?optional-skills(?:\/|$)/.test(entry)), 'optional-skills must stay outside npm package files');
 
   const entries = await readdir(optionalRoot, { withFileTypes: true });
   assert.ok(entries.length > 0, 'optional-skills should contain at least one skill directory');
@@ -84,6 +84,13 @@ test('optional opt-in skills have valid frontmatter and stay outside the npm bun
       assert.equal(metadata.when_to_use, metadata.whenToUse);
       assert.match(metadata.whenToUse, /\p{Script=Han}/u);
       assert.match(metadata.whenToUse, /[a-zA-Z]{2}/);
+      const body = document.slice(frontmatter[0].length).replaceAll('\r\n', '\n').trim();
+      const bodyTokens = await countTokens(body, tokenizer, tokenOptions);
+      assert.ok(bodyTokens >= 100 && bodyTokens <= 2500, `optional body uses ${bodyTokens} ${tokenizer} tokens`);
+      for (const match of body.matchAll(/\]\(([^)#:]+)\)/g)) {
+        const ref = match[1];
+        if (!/^https?:\/\//i.test(ref)) await readFile(new URL(`${entry.name}/${ref}`, optionalRoot), 'utf8');
+      }
     });
   }
 });
