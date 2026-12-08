@@ -3,6 +3,9 @@
   "version": "1.6.0-r6",
   "description": "Cache-friendly DSH powerpack with scoped swarms, continuity, and read-only SideChat",
   "type": "module",
+  "engines": {
+    "node": ">=24.0.0"
+  },
   "icon": "./icon.svg",
   "main": "./lib/index.js",
   "exports": {
