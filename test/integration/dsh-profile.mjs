@@ -1,7 +1,7 @@
 // Run against a separately installed DSH CLI. This test creates a disposable Web profile.
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
@@ -157,6 +157,32 @@ try {
     assert.match(await readFile(join(skillDir, 'references', `${mode}.md`), 'utf8'), new RegExp(`^# ${mode}`, 'i'));
   }
   console.log('PowerPack skill catalog: loaded dsh-forma-modeling and dsh-impeccable with their references');
+
+  // The optional D2 Skill must not affect the default or other workspaces.
+  assert.equal(await root.skills.get('dsh-d2-diagrams', { cwd }), undefined);
+  const d2Project = join(home, 'd2-project');
+  await mkdir(join(d2Project, ".git"), { recursive: true });
+  const d2Dir = join(d2Project, '.dsh', 'skills', 'dsh-d2-diagrams');
+  await mkdir(d2Dir, { recursive: true });
+  await copyFile(new URL('../../optional-skills/dsh-d2-diagrams/SKILL.md', import.meta.url), join(d2Dir, 'SKILL.md'));
+
+  const d2Session = await root.agents.create({
+    sessionId: randomUUID(),
+    meta: { cwd: d2Project, agentPreset: 'pp-build' },
+    agentOptions: { provider: 'deepseek', model: 'deepseek-chat' },
+    setup: (ctx) => root.agentPresets.mount(ctx, 'pp-build').then(() => undefined),
+  });
+  try {
+    const { agent } = d2Session;
+    const skillTool = agent.ctx.tools.get('skill', agent);
+    assert.ok(skillTool, 'pp-build did not register the native skill tool');
+    const loaded = await skillTool.execute({ name: 'dsh-d2-diagrams' }, { agent, signal: AbortSignal.timeout(5000) });
+    assert.match(loaded.content, /d2 validate/);
+    console.log('Optional D2 Skill loaded through the native pp-build skill tool.');
+  } finally {
+    await d2Session.dispose();
+  }
+
 
   console.log('SideChat native RPC ' + await verifySideChatRpc(root, fromHost, cwd));
   const dotRow = await root.agentPresets.resolve('pp-dot');

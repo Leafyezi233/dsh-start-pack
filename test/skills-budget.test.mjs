@@ -58,3 +58,32 @@ test('all specialized bundled skills have valid frontmatter and fit the content 
   const catalogTokens = await countTokens(catalogLines.join('\n'), tokenizer, tokenOptions);
   assert.ok(catalogTokens <= 480, `catalog uses ${catalogTokens} ${tokenizer} tokens`);
 });
+
+test('optional opt-in skills have valid frontmatter and stay outside the npm bundle', async (t) => {
+  const optionalRoot = new URL('../optional-skills/', import.meta.url);
+  const pkg = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
+  assert.ok(!pkg.files.some((entry) => entry.startsWith('optional-skills')), 'optional-skills must stay outside npm package files');
+
+  const entries = await readdir(optionalRoot, { withFileTypes: true });
+  assert.ok(entries.length > 0, 'optional-skills should contain at least one skill directory');
+  assert.ok(entries.every((entry) => entry.isDirectory()), 'optional-skills contains only skill directories');
+
+  for (const entry of entries) {
+    await t.test(entry.name, async () => {
+      const document = await readFile(new URL(`${entry.name}/SKILL.md`, optionalRoot), 'utf8');
+      const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---\r?\n/.exec(document);
+      assert.ok(frontmatter, 'optional SKILL.md must begin with YAML frontmatter');
+
+      const metadata = parse(frontmatter[1]);
+      assert.equal(metadata.name, entry.name);
+      assert.match(metadata.name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/);
+      assert.equal(typeof metadata.description, 'string');
+      assert.ok(metadata.description.trim(), 'description is required');
+      assert.ok(Buffer.byteLength(metadata.description) <= 64, 'optional skill description stays concise');
+      assert.equal(typeof metadata.whenToUse, 'string');
+      assert.equal(metadata.when_to_use, metadata.whenToUse);
+      assert.match(metadata.whenToUse, /\p{Script=Han}/u);
+      assert.match(metadata.whenToUse, /[a-zA-Z]{2}/);
+    });
+  }
+});
