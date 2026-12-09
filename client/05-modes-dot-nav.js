@@ -538,7 +538,7 @@ function BlankModes({ sessionId, sessionOpen, modes, dot, status, t, fillCompose
 	useEffect(() => {
 		const locked = pending || (!preset && !error);
 		if (!locked) return;
-		const card = dock.current?.closest('[class*="_composerHero"]')?.querySelector('[data-composer-card]');
+		const card = dock.current?.closest(HOST_DOM.composerHero)?.querySelector(HOST_DOM.composerCard);
 		if (!card || card.inert) return;
 		card.inert = true;
 		return () => {

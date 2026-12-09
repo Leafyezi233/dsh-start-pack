@@ -203,10 +203,10 @@ function bindDotBubbleOrder(native, id, recovery, doc, t) {
 		changed.clear();
 	}
 	function update() {
-		const column = doc.querySelector(`[data-conversation-session="${id}"] [data-chat-flow]`);
+		const column = doc.querySelector(HOST_DOM.sessionChatFlow(id));
 		const chat = transcript.getSnapshot();
 		if (!column || !chat) { waiting.remove(); reset(); return; }
-		const flow = column.querySelector(':scope > [data-slot="conversation.chat.flow"]') ?? column;
+		const flow = column.querySelector(HOST_DOM.chatFlowSlot) ?? column;
 		const rows = [...flow.children].filter(row => row !== waiting && !row.hasAttribute('data-pp-dot-placeholder'));
 		const present = new Set();
 		const orders = new Map();
@@ -285,7 +285,7 @@ function bindDotBubbleOrder(native, id, recovery, doc, t) {
 			row.style.order = String(index + 1);
 		});
 	}
-	const host = doc.querySelector(`[data-conversation-session="${id}"]`);
+	const host = doc.querySelector(HOST_DOM.sessionContainer(id));
 	if (!host) return;
 	let active = true, scheduled = false;
 	const schedule = () => {
@@ -725,7 +725,7 @@ function AssistantPixelHeader({ ctx, dot, id, t }) {
 	useEffect(() => {
 		const el = anchor.current, doc = el?.ownerDocument;
 		if (!doc) return;
-		const getChat = () => doc.querySelector(`[data-conversation-content][data-conversation-session="${id}"]`);
+		const getChat = () => doc.querySelector(HOST_DOM.sessionContent(id));
 		const scope = doc.body;
 		if (!scope) return;
 		let lastTurn = -1, pending = false, timer, reset, session, off;
@@ -753,21 +753,21 @@ function AssistantPixelHeader({ ctx, dot, id, t }) {
 			if (!chat) return;
 			// DSH keeps Chat as the first tab. Use its native action to update
 			// both the displayed view and DSH's saved view for this session.
-			const chatTab = header?.querySelector('[data-conversation-tabs] button[role="tab"]');
+			const chatTab = header?.querySelector(HOST_DOM.conversationTabs);
 			if (chatTab?.getAttribute('aria-selected') === 'false' && !chatTab.getClientRects().length)
 				chatTab.click();
 			const native = dotNativeContext(ctx, dot, id);
 			const transcript = native?.conversation?.target?.('chat')?.getSnapshot();
 			setCompact(Boolean(transcript?.order.some(key => ['user', 'steering', 'assistant-step'].includes(transcript.nodes.get(key)?.kind))
-				|| chat.querySelector('[data-chat-flow-kind="user"], [data-chat-flow-kind="assistant-step"]')));
+				|| chat.querySelector(HOST_DOM.chatFlowMessages)));
 			const next = native?.binding.session;
 			if (next !== session) {
 				off?.(); session = next; off = session?.subscribe?.(onChange);
 			}
-			const rows = [...chat.querySelectorAll('[data-chat-flow-kind="turn-process"] button[data-turn-process]')];
+			const rows = [...chat.querySelectorAll(HOST_DOM.turnProcessButtons)];
 			const row = rows.reduce((best, el) => !best || Number(el.dataset.turnProcess) >= Number(best.dataset.turnProcess) ? el : best, null);
 			const turn = Number(row?.getAttribute('data-turn-process') ?? -1);
-			const running = Boolean(session?.getSnapshot()?.running || chat.querySelector('[data-chat-running]'));
+			const running = Boolean(session?.getSnapshot()?.running || chat.querySelector(HOST_DOM.chatRunning));
 			if (running) {
 				clearTimeout(timer); clearTimeout(reset);
 				pending = true; setPose('idle');
@@ -775,7 +775,7 @@ function AssistantPixelHeader({ ctx, dot, id, t }) {
 			}
 			if (pending && turn > lastTurn) {
 				pending = false; clearTimeout(reset);
-				if (row?.querySelector('[class$="_durationNumber"]')) {
+				if (row?.querySelector(HOST_DOM.turnDurationNumber)) {
 					setPose('happy');
 					timer = setTimeout(() => setPose('idle'), 2200);
 				} else setPose('idle');
@@ -856,8 +856,8 @@ function DotMemory({ dot, scopedSessionId, t }) {
 		let statsTarget, statsParent;
 		function read() {
 			// Use the host's localized stats summary, not inferred numbers or hidden popup text.
-			const legacy = body?.querySelector('[data-composer-stats]');
-			const target = legacy ?? body?.querySelector('[data-composer-seat]') ?? body ?? null;
+			const legacy = body?.querySelector(HOST_DOM.composerStats);
+			const target = legacy ?? body?.querySelector(HOST_DOM.composerSeat) ?? body ?? null;
 			const parent = target?.parentElement;
 			if (observer && (target !== statsTarget || parent !== statsParent)) {
 				statsTarget = target; statsParent = parent;
@@ -869,7 +869,7 @@ function DotMemory({ dot, scopedSessionId, t }) {
 					observer.observe(node, { childList: true });
 				if (header) observer.observe(header, { attributes: true, attributeFilter: ['aria-label'], subtree: true });
 			}
-			const rows = [...(legacy?.children ?? body?.querySelectorAll('[data-composer-stat]') ?? [])]
+			const rows = [...(legacy?.children ?? body?.querySelectorAll(HOST_DOM.composerStat) ?? [])]
 				.map(node => (node.querySelector('button[aria-label]')?.getAttribute('aria-label') || node.textContent).trim()).filter(Boolean);
 			const context = header?.querySelector('[data-powerpack-hud="watermark"]')?.getAttribute('aria-label');
 			if (context) rows.push(context);
