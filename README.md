@@ -67,6 +67,9 @@ npm run package:check
 The host harness covers the shipped presets and SideChat with an offline model fixture (including failure/retry on rc.5). For Chromium UI and upgrade/rollback checks, run:
 
 ```sh
+# Current stage-one contract, against an unpacked npm artifact:
+POWERPACK_BROWSER_BUNDLE=/path/to/unpacked-package node test/integration/stage1-browser.mjs /path/to/dsh /path/to/playwright-core-prefix /path/to/chromium
+# Broader historical UI suite (contains older UI assumptions):
 node test/integration/client-browser.mjs /path/to/dsh /path/to/playwright-core-prefix /path/to/chromium
 node test/integration/web-upgrade.mjs /path/to/dsh /path/to/unpacked-baseline /path/to/unpacked-candidate /path/to/chromium
 ```
