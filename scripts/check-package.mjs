@@ -15,7 +15,7 @@ try {
   const { stdout } = await npm(['pack', '--json', '--ignore-scripts', '--pack-destination', temp]);
   const [pack] = JSON.parse(stdout);
   const files = new Set(pack.files.map(file => file.path));
-  for (const file of ['package.json', 'lib/index.js', 'lib/client.js', 'lib/shell-checks.js', 'lib/host-compat.js'])
+  for (const file of ['package.json', 'lib/index.js', 'lib/client.js', 'lib/shell-checks.js', 'lib/host-compat.js', 'lib/text-redaction.js'])
     assert.ok(files.has(file), `Missing installed file: ${file}`);
   for (const path of files) assert.doesNotMatch(path,
     /^(?:scripts\/|test\/|optional-skills\/)|^lib\/(?:dot-migration|preset-composer|runtime-telemetry)\.js$/,
@@ -27,6 +27,9 @@ try {
   assert.equal(installed.version, pack.version);
   const kit = await import(pathToFileURL(requireInstalled.resolve('@local/dsh-powerpack/preset-kit')).href);
   assert.equal(typeof kit.listPresetTools, 'function');
+  const redactionUrl = new URL('lib/text-redaction.js', pathToFileURL(requireInstalled.resolve('@local/dsh-powerpack/package.json')));
+  const { redactText } = await import(redactionUrl.href);
+  assert.equal(redactText('OPENAI_API_KEY=example-value'), 'OPENAI_API_KEY=[REDACTED]');
   const client = await readFile(requireInstalled.resolve('@local/dsh-powerpack/client'), 'utf8');
   assert.match(client, /window\.__ModuleLoader__\.load/);
   assert.match(client, /const HOST_DOM/);
