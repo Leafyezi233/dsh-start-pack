@@ -11,6 +11,10 @@ import { createDotConcierge } from '../lib/dot-concierge.js';
 test('shared sanitizer masks env/JSON assignments, prefixed tokens and non-HTTP URL credentials', () => {
   const examples = [
     ['OPENAI_API_KEY=example-value', 'example-value'],
+    ['service-access-token=example-value', 'example-value'],
+    ['apiKey=example-value', 'example-value'],
+    ['clientSecret=example-value', 'example-value'],
+    ['accessToken=example-value', 'example-value'],
     ['{"password": "example value"}', 'example value'],
     ['authorization: Bearer example-value', 'example-value'],
     ['postgres://user:example-pass@db.local/app', 'example-pass'],
@@ -27,6 +31,8 @@ test('shared sanitizer masks env/JSON assignments, prefixed tokens and non-HTTP 
     assert.equal(redactText(result, Infinity), result, 'sanitizing twice is stable');
   }
   assert.equal(redactText('你好，普通笔记 😊', Infinity), '你好，普通笔记 😊');
+  const ordinary = 'monkey: capuchin\nhockey: practice\nturnkey: solution\nTurkey: country';
+  assert.equal(redactText(ordinary, Infinity), ordinary);
 });
 
 test('quoted multiline values and unfinished private-key blocks are removed before truncation', () => {
