@@ -31,7 +31,7 @@ test('plain inspections preserve revision-bound verification and shell mutations
   const verify = exec('pnpm test -- parser');
   runtime.beforeTool(verify);
   runtime.toolResult(verify, { value: { exitCode: 0 } });
-  for (const command of ['git status --short', 'git diff', 'git log --oneline', 'ls', "rg '\\.env' lib/"]) {
+  for (const command of ['git status --short', 'git diff', 'git log --oneline', 'ls', 'rg -F .env lib/']) {
     runtime.beforeTool(exec(command));
     assert.equal(runtime.completionIssue(agent), null, command);
   }
@@ -83,8 +83,8 @@ test('a scoped coder validates with the native read-only shell without granting 
 });
 
 test('shell classification separates search patterns, real paths and redirections', () => {
-  assert.equal(sensitiveShellCommand("rg '\\.env' lib/"), false);
-  assert.equal(sensitiveShellCommand("grep '.git' src/"), false);
+  assert.equal(sensitiveShellCommand('rg -F .env lib/'), false);
+  assert.equal(sensitiveShellCommand('grep ".git" src/'), false);
   assert.equal(sensitiveShellCommand("rg 'foo' .env"), true);
   assert.equal(sensitiveShellCommand("grep '.git' src/ > .env"), true);
   assert.equal(readOnlyShell('git diff --output=out.patch'), false);
@@ -93,9 +93,14 @@ test('shell classification separates search patterns, real paths and redirection
     'pnpm --filter @scope/a test', 'npm -w pkg test', 'yarn workspace pkg lint',
     'pnpm --dir="test folder" --filter=@scope/a run test:unit:fast',
     'python3 -m pytest', 'python -m unittest', 'npx --no-install tsc --noEmit',
-    'npx --no-install vitest run', String.raw`vitest --testNamePattern "quotes \"work\""`]) {
+    'npx --no-install vitest run']) {
     assert.equal(verificationCommand(command), true, command);
   }
+  // Escaped double quotes are supported POSIX syntax, but not admitted by the
+  // conservative Windows classifier. Do not widen production parsing for a test.
+  const escapedQuotes = String.raw`vitest --testNamePattern "quotes \"work\""`;
+  assert.equal(verificationCommand(escapedQuotes, { platform: 'linux' }), true);
+  assert.equal(verificationCommand(escapedQuotes, { platform: 'win32' }), false);
   assert.equal(verificationCommand('node --test && echo changed'), false);
   for (const command of ['npx tsc --noEmit', 'npx --no-install tsc', 'npm -w pkg test > out',
     'npm --workspace test', 'python3 -m pip', 'jest "one"two', 'jest "$HOME"'])
