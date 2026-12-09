@@ -45,7 +45,7 @@ jobs:
       - name: Install isolated host and browser
         shell: bash
         run: |
-          npm install --prefix "$RUNNER_TEMP/dsh" --legacy-peer-deps --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}"
+          npm install --prefix "$RUNNER_TEMP/dsh" --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}"
           npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund playwright-core@1.65.2
           node "$RUNNER_TEMP/browser/node_modules/playwright-core/cli.js" install --with-deps chromium
           node -e "console.log('CHROMIUM=' + require(process.env.RUNNER_TEMP + '/browser/node_modules/playwright-core').chromium.executablePath())" >> "$GITHUB_ENV"
