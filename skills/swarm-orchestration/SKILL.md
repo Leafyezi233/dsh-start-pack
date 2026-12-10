@@ -40,6 +40,8 @@ Writer scopes are canonical workspace paths. Use native file tools with absolute
 
 Use `artifact_put`/`artifact_get` only for compact, redacted structured results. If a read-only child cannot see the scoped board, return a compact summary to its parent. When a separate verifier is assigned, have it check the same revision. Resolve unfinished tasks and verification gaps before finalizing.
 
+If scout/worker model defaults are configured, omit route fields for routine work. For hard tasks, override with a Session-authorized native `provider` + `model` pair when those fields are available. Verifier and fork keep their native route. An unavailable default stops dispatch; never retry automatically on the parent model. Inspect `subagent_ops.list` for the observed route.
+
 ## Worked example
 
 Suppose a feature changes a parser and adds tests in separate directories. First survey the entry point and choose a small task graph. Assign the parser task only after its dependencies are complete.

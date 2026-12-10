@@ -57,6 +57,8 @@ jobs:
           tar xzf "$RUNNER_TEMP/artifact/"*.tgz -C "$RUNNER_TEMP/artifact"
       - name: Real host integration
         run: node test/integration/dsh-profile.mjs "$RUNNER_TEMP/dsh" "$RUNNER_TEMP/artifact/package"
+      - name: Native role model routing (offline)
+        run: node test/integration/swarm-models.mjs "$RUNNER_TEMP/dsh" "$RUNNER_TEMP/artifact/package"
       - name: Current-contract Chromium acceptance
         env:
           POWERPACK_BROWSER_BUNDLE: ${{ runner.temp }}/artifact/package

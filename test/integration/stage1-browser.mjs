@@ -189,9 +189,32 @@ try {
   await openSettings();
   await settings.getByRole("button", { name: "DSH Powerpack", exact: true }).click();
   assert.equal(await settings.getByRole("combobox", { name: /New session default/ }).inputValue(), "chat");
+  const advanced = settings.locator(".pp-settings > details.pp-disclosure").first();
+  await advanced.locator("summary").click();
+  const slotFields = [["Scout default model", "subagent_scout"], ["Worker default model", "subagent_worker"]];
+  async function setRoleField(label, tool, value) {
+    const field = settings.getByRole("textbox", { name: label, exact: true });
+    await field.fill(value);
+    await field.press("Enter");
+    const expected = value.trim();
+    const read = () => root.get("ppRuntime").modelConfig({ provider: "spawn", toolName: tool }, { agentOptions: {} }).agentOptions;
+    for (let i = 0; i < 100 && (read()?.model ?? "") !== expected; i++) await new Promise(resolve => setTimeout(resolve, 50));
+    assert.equal(read()?.model ?? "", expected, "Settings edit must reach the host's current role config");
+  }
+  for (const [label, tool] of slotFields) {
+    assert.equal(await settings.getByRole("textbox", { name: label, exact: true }).inputValue(), "");
+    await setRoleField(label, tool, "  ui-fixture  ");
+  }
+  await settings.getByRole("button", { name: /^(Close|关闭)$/ }).click();
+  await openSettings();
+  await settings.getByRole("button", { name: "DSH Powerpack", exact: true }).click();
+  if (await advanced.getAttribute("open") === null) await advanced.locator("summary").click();
+  for (const [label, tool] of slotFields) {
+    assert.equal(await settings.getByRole("textbox", { name: label, exact: true }).inputValue(), "ui-fixture");
+    await setRoleField(label, tool, "");
+  }
+  console.log("PASS Chromium settings: save, reopen and clear both role defaults");
   if (legacy) {
-    const advanced = settings.locator(".pp-settings > details.pp-disclosure").first();
-    await advanced.locator("summary").click();
     const compat = settings.getByRole("checkbox", { name: /Allow.*legacy/ });
     assert.equal(await compat.isChecked(), false);
     await compat.click();

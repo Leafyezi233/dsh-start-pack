@@ -16,7 +16,8 @@
     "./presets/*.patch.yml": "./presets/*.patch.yml",
     "./package.json": "./package.json",
     "./locale/*.json": "./locale/*.json",
-    "./runtime-tools": "./lib/runtime-tools.js"
+    "./runtime-tools": "./lib/runtime-tools.js",
+    "./swarm-model-tool": "./lib/swarm-model-tool.js"
   },
   "dsh": {
     "bundle": {

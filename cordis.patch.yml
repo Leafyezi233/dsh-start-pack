@@ -33,6 +33,8 @@
         swarm:
           enabled: true
           enforceWriteScopes: true
+          scoutModel: ''
+          workerModel: ''
           maxScoutConcurrency: 6
           maxCoderConcurrency: 3
           maxVerifierConcurrency: 2

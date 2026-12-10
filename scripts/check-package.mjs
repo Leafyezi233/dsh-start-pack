@@ -15,7 +15,7 @@ try {
   const { stdout } = await npm(['pack', '--json', '--ignore-scripts', '--pack-destination', temp]);
   const [pack] = JSON.parse(stdout);
   const files = new Set(pack.files.map(file => file.path));
-  for (const file of ['package.json', 'lib/index.js', 'lib/client.js', 'lib/shell-checks.js', 'lib/host-compat.js', 'lib/text-redaction.js'])
+  for (const file of ['package.json', 'lib/index.js', 'lib/client.js', 'lib/shell-checks.js', 'lib/host-compat.js', 'lib/text-redaction.js', 'lib/swarm-model-tool.js', 'lib/swarm-models.js'])
     assert.ok(files.has(file), `Missing installed file: ${file}`);
   for (const path of files) assert.doesNotMatch(path,
     /^(?:scripts\/|test\/|optional-skills\/)|^lib\/(?:dot-migration|preset-composer|runtime-telemetry)\.js$/,

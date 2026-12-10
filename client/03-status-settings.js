@@ -438,7 +438,20 @@ function Settings({ form, t, launcher, sideChatAuth, onMutate }) {
 													step,
 												),
 											),
-											group === 'guardrails' &&
+											...(group !== 'swarm' ? [] : ['scoutModel', 'workerModel'].map(key => {
+											const value = config.swarm?.[key] ?? '';
+											return row('config.' + key, jsx('input', {
+												type: 'text', defaultValue: value, disabled, style: ui.input,
+												placeholder: t('swarmModelHint'), 'aria-label': t('config.' + key),
+												onKeyDown: ({ key, currentTarget }) => { if (key === 'Enter') currentTarget.blur(); },
+												async onBlur({ currentTarget: input }) {
+													const next = input.value.trim();
+													input.value = next;
+													if (next !== value && !(await save(['swarm', key], next))) input.value = value;
+												},
+											}, value), key === 'workerModel' ? { help: 'swarmRouteHelp' } : {});
+										})),
+										group === 'guardrails' &&
 												jsxs('label', {
 													className: 'pp-setting-row',
 													children: [
