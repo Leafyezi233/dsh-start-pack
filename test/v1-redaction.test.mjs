@@ -45,6 +45,44 @@ test('quoted multiline values and unfinished private-key blocks are removed befo
   assert.equal(redactText(quoted, 12), 'password="[R');
 });
 
+test('empty bare assignments do not consume the next line of ordinary notes', () => {
+  for (const newline of ['\n', '\r\n']) {
+    for (const heading of ['Key:', 'password= \t', 'Token:\t']) {
+      const note = heading + newline + 'Deploy on Friday';
+      assert.equal(redactText(note, Infinity), note);
+    }
+    const quotedNote = 'Key:' + newline + '"Deploy on Friday"';
+    assert.equal(redactText(quotedNote, Infinity), quotedNote);
+    const authNote = 'Authorization: Bearer \t' + newline + 'Deploy on Friday';
+    assert.equal(redactText(authNote, Infinity), 'Authorization: [REDACTED]' + newline + 'Deploy on Friday');
+    const json = '{"password":' + newline + '  "synthetic value"}';
+    assert.equal(redactText(json, Infinity), '{"password":' + newline + '  "[REDACTED]"}');
+  }
+});
+
+test('known credential prefixes after a hyphen retain the label but not the credential', () => {
+  for (const token of ['sk-synthetic123456789', 'ghp_synthetic123456789', 'AKIA0123456789ABCDEF']) {
+    const value = 'Fixture-label-' + token + '.';
+    // Check the masked prefix before truncation can retain any token bytes.
+    assert.equal(redactText(value, 19), 'Fixture-label-[REDA');
+    assert.equal(redactText(value, Infinity), 'Fixture-label-[REDACTED].');
+  }
+  const ordinary = 'fixture-sk-short';
+  assert.equal(redactText(ordinary, Infinity), ordinary);
+});
+
+test('URL userinfo may contain a semicolon without consuming adjacent prose', () => {
+  const url = 'https://fixture:synthetic;example@example.test/path';
+  const scrubbed = 'https://[REDACTED]@example.test/path';
+  const note = 'Open (' + url + '); then review.';
+  const result = 'Open (' + scrubbed + '); then review.';
+  assert.equal(redactText(note, Infinity), result);
+  assert.equal(redactText(result, Infinity), result);
+  const clean = 'https://docs.example.test:8443';
+  assert.equal(redactText(clean + '; then review.', Infinity), clean + '; then review.');
+  assert.equal(redactText(clean + ';' + url, Infinity), clean + ';' + scrubbed);
+});
+
 test('ordinary long prose has a hard input budget, bounded passes and no object coercion', () => {
   const prose = 'Ordinary project notes, 中文与 emoji 😊.\n'.repeat(2000).slice(0, REDACTION_INPUT_LIMIT);
   const start = performance.now();
