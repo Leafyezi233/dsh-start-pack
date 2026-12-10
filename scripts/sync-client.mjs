@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 const root = new URL('../', import.meta.url);
 const output = new URL('lib/client.js', root);
 const fragments = [
-  '01-i18n-theme', '02-styles', '03-status-settings', '04-sidechat',
+  '00-host-adapter', '01-i18n-theme', '02-styles', '03-status-settings', '04-sidechat',
   '05-modes-dot-nav', '06-dot-rail-hud', '07-entry',
 ];
 

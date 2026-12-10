@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main, 'fix/hardened-*']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }}, Node 24)
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: npm test
+      - run: npm run package:check
+
+  host:
+    name: Installed UI (DSH ${{ matrix.dsh }}, Linux)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        dsh: ['0.2.0-rc.2', '0.2.1-rc.5', '0.2.2-rc.5']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --legacy-peer-deps
+      - run: node --check test/integration/stage1-browser.mjs
+      - name: Install isolated host and browser
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/dsh" --no-audit --no-fund "@deepseek-ai/dsh@${{ matrix.dsh }}"
+          npm install --prefix "$RUNNER_TEMP/browser" --no-audit --no-fund playwright-core@1.65.2
+          node "$RUNNER_TEMP/browser/node_modules/playwright-core/cli.js" install --with-deps chromium
+          node -e "console.log('CHROMIUM=' + require(process.env.RUNNER_TEMP + '/browser/node_modules/playwright-core').chromium.executablePath())" >> "$GITHUB_ENV"
+      - name: Build actual package
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/artifact"
+          npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP/artifact"
+          tar xzf "$RUNNER_TEMP/artifact/"*.tgz -C "$RUNNER_TEMP/artifact"
+      - name: Real host integration
+        run: node test/integration/dsh-profile.mjs "$RUNNER_TEMP/dsh" "$RUNNER_TEMP/artifact/package"
+      - name: Current-contract Chromium acceptance
+        env:
+          POWERPACK_BROWSER_BUNDLE: ${{ runner.temp }}/artifact/package
+        run: node test/integration/stage1-browser.mjs "$RUNNER_TEMP/dsh" "$RUNNER_TEMP/browser" "$CHROMIUM"
