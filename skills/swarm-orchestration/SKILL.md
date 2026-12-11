@@ -42,6 +42,12 @@ Use `artifact_put`/`artifact_get` only for compact, redacted structured results.
 
 If scout/worker model defaults are configured, omit route fields for routine work. For hard tasks, override with a Session-authorized native `provider` + `model` pair when those fields are available. Verifier and fork keep their native route. An unavailable default stops dispatch; never retry automatically on the parent model. Inspect `subagent_ops.list` for the observed route.
 
+## Follow up with a child
+
+Use native `send_message` for a follow-up within a continuable child's existing task and write scope. Use the exposed schema: with `agent_id`, pass the direct child's ID; with `agent`, use its name from `list_agents` if available, or a confirmed reachable session ID. If discovery is hidden, use only an already known valid recipient. Never guess or use the board task ID.
+
+A delivery receipt means the inbox accepted the message, not that the child read it, replied, or finished. Look for the child's separate result and any required board verification before marking the task complete. In Dot, yield the conversation instead of waiting synchronously. A message cannot change a write lease; plan a new task or explicitly reassign work when the scope changes.
+
 ## Worked example
 
 Suppose a feature changes a parser and adds tests in separate directories. First survey the entry point and choose a small task graph. Assign the parser task only after its dependencies are complete.
