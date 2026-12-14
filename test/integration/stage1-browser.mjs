@@ -154,13 +154,17 @@ try {
   assert.deepEqual(sideRequests, [], "The closed drawer sent a sidecar request");
   assert.ok(idleStatusRequests <= 1, "Unopened SideChat polls global status");
   const plugins = page.getByRole("button", { name: /^(Plugins|插件)$/ });
-  const notice = page.getByRole("dialog", { name: /Preview Notice|预览/ });
+  const notice = page.getByRole("dialog").filter({ hasText: /Preview Notice|预览/ });
   const later = page.getByRole("dialog").getByRole("button", { name: /^(Configure later|稍后配置)$/ });
   const closeSignIn = page.getByRole("dialog", { name: /^(Get started|开始使用)$/ })
     .getByRole("button", { name: /^(Close|关闭)$/ });
   const onboarding = notice.getByRole("button", { name: /^(Continue|继续)$/ }).or(later).or(closeSignIn);
   async function clickThroughOnboarding(button) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (await onboarding.isVisible()) {
+        await onboarding.click();
+        continue;
+      }
       try {
         await button.click({ timeout: 5000 });
         return;

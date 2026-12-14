@@ -68,12 +68,13 @@ const {chromium}=createRequire(join(resolve(playwrightPrefix),'package.json'))('
 const browser=await chromium.launch({executablePath:chromiumPath});
 try{
  const page=await browser.newPage({locale:'en-US'});
- page.setDefaultTimeout(9500);
- await page.goto(url);
+ page.setDefaultTimeout(process.platform === 'win32' ? 30000 : 9500);
+ await page.goto(url, { waitUntil: 'domcontentloaded' });
  const project=page.getByRole('treeitem',{name:/^project$/}).first();
  const row=page.locator('[data-row-key="session:'+id+'"]');
  const onboarding=page.getByRole('dialog').getByRole('button',{name:/^(Continue|Configure later|Close)$/}).first();
  for(let i=0;i<4;i++){
+  if(await onboarding.isVisible()){await onboarding.click();continue;}
   try{if(await project.getAttribute('aria-expanded',{timeout:1500})==='false')await project.click({timeout:1500});await row.click({timeout:1500});break;}
   catch(e){if(i===3||!await onboarding.isVisible())throw e;await onboarding.click();}
  }
@@ -112,5 +113,8 @@ try{
  assert.equal(await attachmentToast.textContent(), '', 'restoring the preview does not re-show the toast');
  assert(!root.agents.get(workId).session.ownEvents().some(x=>x.type==='user/message'));
  console.log('PASS real DSH ' + version + ': same-tab refresh restores ' + mode + ' preview on explicit click, never sends.');
-} finally{await browser.close();await root.lifecycle?.dispose?.();}
-setTimeout(()=>process.exit(0),120);
+} finally {
+ await browser.close();
+ try { await root.fiber.dispose(); }
+ finally { await rm(home,{recursive:true,force:true}); }
+}

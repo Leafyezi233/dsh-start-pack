@@ -21,10 +21,14 @@ try {
     /^(?:scripts\/|test\/|optional-skills\/)|^lib\/(?:dot-migration|preset-composer|runtime-telemetry)\.js$/,
     `Deferred or development-only file in package: ${path}`);
   await writeFile(join(temp, 'package.json'), '{"private":true}');
-  await npm(['install', '--prefix', temp, '--ignore-scripts', '--legacy-peer-deps', '--no-audit', '--no-fund', join(temp, pack.filename)]);
+  await npm(['install', '--prefix', temp, '--ignore-scripts', '--offline', '--no-audit', '--no-fund', join(temp, pack.filename)]);
   const requireInstalled = createRequire(join(temp, 'package.json'));
   const installed = JSON.parse(await readFile(requireInstalled.resolve('@local/dsh-powerpack/package.json'), 'utf8'));
   assert.equal(installed.version, pack.version);
+  // A profile supplies these peers from the host. A second DSH or Cordis here creates
+  // a separate plugin/service registry and can break unrelated native presets.
+  const lock = JSON.parse(await readFile(join(temp, 'package-lock.json'), 'utf8'));
+  assert.deepEqual(Object.keys(lock.packages).sort(), ['', 'node_modules/@local/dsh-powerpack']);
   const kit = await import(pathToFileURL(requireInstalled.resolve('@local/dsh-powerpack/preset-kit')).href);
   assert.equal(typeof kit.listPresetTools, 'function');
   const redactionUrl = new URL('lib/text-redaction.js', pathToFileURL(requireInstalled.resolve('@local/dsh-powerpack/package.json')));

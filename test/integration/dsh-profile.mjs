@@ -122,7 +122,27 @@ try {
   const search = probeSearch(root);
   assert.ok(search.installedProviders.includes('@deepseek-ai/dsh-web-search-deepseek'), 'stock search not present in real loader inventory');
   assert.equal(search.state, 'stock-selected', JSON.stringify(search));
+  // DSH 0.3 hides web_search when the selected backend has no usable credentials.
+  // Keep the positive catalog and guard assertions below: use a real local provider
+  // registration in our disposable profile, never an API key or a bypass.
+  if (typeof root.web?.searchReady === 'function' && !await root.web.searchReady('deepseek')) {
+    const provider = 'powerpack-offline-search';
+    root.web.registerSearchProvider({
+      id: provider, available: () => true, ready: async () => true,
+      search: () => assert.fail('search should not make a request'),
+    });
+    await root.get('settings').mutate('web', [{ op: 'set', path: ['searchProvider'], value: provider }]);
+    assert.equal(await root.web.searchReady('deepseek'), true);
+  }
   const inventory = await root.agentPresets.compositionInventory();
+  const nativePresets = inventory.filter(row => !row.id.startsWith('pp-'));
+  assert.ok(nativePresets.some(row => row.id === 'standard'));
+  for (const row of nativePresets) {
+    assert.ok(!row.broken, row.id + ': ' + row.broken);
+    const resolved = await root.agentPresets.resolve(row.id);
+    assert.ok(resolved && !resolved.broken, row.id + ': ' + resolved?.broken);
+  }
+  console.log('Stock Web presets resolved:', nativePresets.map(row => row.id).join(', '));
   for (const preset of presets) {
     const installed = inventory.find(({ id }) => id === preset);
     assert.ok(installed && !installed.broken, installed?.broken ?? preset);
@@ -225,7 +245,7 @@ try {
       };
       if (preset === 'pp-swarm-full') {
         for (const tool of ['swarm_board', 'session_recall', 'subagent_ops']) assert.ok(tools.has(tool), tool);
-        const shape = runtime.get('swarm_board', agent).parameters;
+        const shape = listPresetTools(runtime, agent).find(tool => tool.name === 'swarm_board').parameters;
         assert.equal(shape.properties.tasks.items.type, 'object');
         assert.deepEqual(shape.properties.result.enum, ['passed', 'changes_requested']);
         assert.equal(shape.properties.notes.type, 'string');

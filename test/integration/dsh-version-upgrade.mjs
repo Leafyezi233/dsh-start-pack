@@ -15,7 +15,7 @@ if (process.argv[2] !== '--phase') {
   try {
     for (const [phase, host] of [['seed', oldHost], ['upgrade', newHost]]) {
       const result = spawnSync(process.execPath, [self, '--phase', phase, host, bundle, home, ...(browserPrefix ? [browserPrefix, chromiumPath] : [])], {
-        stdio: 'inherit', timeout: 60000,
+        stdio: 'inherit', timeout: process.platform === 'win32' ? 180000 : 60000,
       });
       if (result.error) throw result.error;
       assert.equal(result.status, 0, phase);
