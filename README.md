@@ -25,7 +25,7 @@ A zero-build, zero-third-party-runtime-dependency capability pack for DeepSeek H
 
 ## Install / develop
 
-Use Node.js 24 and `pnpm`. This prerelease targets DSH **0.2.0-rc.2** (SideChat off by default; a loopback-only local opt-in is available) and **0.2.1-rc.5** (native owner authentication supports SideChat). This release additionally admits **0.2.2-rc.5 for a fresh DSH_HOME only**. It does not migrate an existing profile. Other DSH builds are not covered. From the repository root, link the bundle into a Web profile and start DSH.
+Use `pnpm` and a Node.js version supported by your DSH installation. This preview targets **DSH 0.3.0-rc.2** (Node.js `^24.22.3 || >=26.13.1`) and keeps support for **0.2.2-rc.5**, **0.2.1-rc.5** and **0.2.0-rc.2** (SideChat off by default; loopback-only opt-in). For 0.3 and 0.2.2, set `DSH_HOME` to a fresh directory before trying these commands. This does not migrate existing profiles. From the repository root:
 
 ```sh
 dsh plugin --profile web add "link:$PWD"
@@ -116,7 +116,7 @@ The Settings section, bundle page, row configuration, and official DSH Powerpack
 
 ## 中文说明
 
-本预发布版支持 DSH 0.2.0-rc.2 和 0.2.1-rc.5、Node.js 24。此版本额外允许用全新的 DSH_HOME 试用 0.2.2-rc.5，不支持直接迁移旧配置。插件提供 13 档预设、200K 上下文水位、分级护栏、蜂群任务板和只读 SideChat。大多数预设默认使用 PTC。Chat、严格自审核编码、签发写租约的主控及编码子代理使用原生工具呈现。运行时依赖宿主文件系统和沙箱，无第三方依赖。
+本预发布版适配 **DSH 0.3.0-rc.2**（Node.js `^24.22.3 || >=26.13.1`），保留 0.2.2-rc.5、0.2.1-rc.5 和 0.2.0-rc.2 支持。试用 0.3 或 0.2.2 前请先将 `DSH_HOME` 指向新目录，不要直接覆盖日用配置。插件提供 13 档预设、200K 上下文水位、分级护栏、蜂群任务板和只读 SideChat。大多数预设默认使用 PTC。Chat、严格自审核编码、签发写租约的主控及编码子代理使用原生工具呈现。运行时依赖宿主文件系统和沙箱，无第三方依赖。
 
 - 安装前确认 `dsh` 与 `pnpm` 在 PATH 中。进入仓库根目录后执行上方两条命令，在 Web 的插件页确认 Powerpack 已加载，再在新会话选择预设。左下角「设置」里的 DSH Powerpack 与插件页共用同一份配置。
 - 新会话默认进入只读 Chat。首条消息前可切到工作模式，展开三档常用和七档专项预设。已有对话可点「去工作模式修改」，在同一工作区打开带脱敏摘要的工作草稿。点击推荐问题也会填入主输入框，编辑后可手动发送。设置页可调整默认模式和顶栏水位显示方式。
@@ -124,7 +124,7 @@ The Settings section, bundle page, row configuration, and official DSH Powerpack
 - 默认优先 `billion-context`：150K 预警、164K 自动检查点，原生兜底需明确开启。工具缺失时面板显示，不能把未知遥测当成真实数值。
 - 蜂群先登记 DAG，再签发互斥写范围。派发时通过 `[pp-task:<id>]` 指定任务并领取租约，也可用 `assign` 提前预约。独立核验员可通过 `swarm_board.verify` 在宿主只读沙箱中执行检查，再单独提交报告。核验报告在正常退出后确认，重叠修改会使其失效。日志恢复后的租约默认隔离，只有宿主确认终止后才可安全回收。
 - `/pp-handoff` 和 `/pp-resume` 跨会话交接，`session_recall` 按需查看；检查点仅提取限量、脱敏的事实与显式决策，不写入静态提示词，也不保存完整对话。
-- SideChat 与 Dot 使用 DSH 0.2.1-rc.5 的原生 owner 鉴权。DSH 0.2.0-rc.2 的本机 `127.0.0.1` 单人环境可在「设置 → DSH Powerpack」开启「允许旧版宿主本机伴生聊天与 Dot」。按 Alt+/ 可开关 SideChat。切换模型会保留草稿并提示已开启新会话。停止生成时保留已收到的内容，点「填入主输入框」可追加到主草稿。关闭会释放伴生会话，空闲会话在 15 分钟后回收。
+- SideChat 与助手在 0.2.1-rc.5、0.2.2-rc.5 和 0.3.0-rc.2 上使用原生 owner 鉴权。0.3 的交接预览仅允许同一登录在原标签页内恢复，有效期 15 分钟，恢复不会自动发送。DSH 0.2.0-rc.2 的本机 `127.0.0.1` 单人环境可在「设置 → DSH Powerpack」开启「允许旧版宿主本机伴生聊天与 Dot」。按 Alt+/ 可开关 SideChat。切换模型会保留草稿并提示已开启新会话。停止生成时保留已收到的内容，点「填入主输入框」可追加到主草稿。关闭会释放伴生会话，空闲会话在 15 分钟后回收。
 - 切模型时默认保留最近 2 张图。遇到图片请求体过大（413）会用宿主原生投影继续卸载旧图并重试，原图保留在磁盘。保留数设为 0 时仅在遇到 413 后恢复。
 - 设置页支持预算、比例、并发上限、护栏档位与功能开关。已挂载工具在请求边界动态裁剪；未挂载模块的重新开启需新会话或宿主原生装配。
 
@@ -142,6 +142,28 @@ Dot separates conversational turn completion from engineering task finalization.
 R6 checks that a SideChat handoff and the existing Dot belong to the same native workspace. A mismatch leaves both drafts untouched. Successful handoffs append to the Dot draft without sending it. Internal companions are hidden from ordinary conversation views; host diagnostics still retain the tagged observation. SideChat is offered only on eligible sessions, and next-turn and next-step receipts are distinct.
 
 **Validation:** `npm test` passes on the source checkout. The packed artifact was exercised on Linux DSH 0.2.0-rc.2 and 0.2.1-rc.5 with a local scripted model. DSH rc.5 Web also verified cross-workspace refusal, same-workspace draft insertion, ordinary list visibility, queue/withdraw, and Stop. No Windows desktop or real provider API was tested. Native rich draft restoration and a strict fence on all native submission entry points are not implemented.
+
+### DSH 0.3.0-rc.2 Web preview
+
+The host supplies DSH and its registries. Do not add another DSH core to the
+profile. New Assistant sessions use the host's SessionData; projection handles
+serve the audit, swarm and image guards. A same-tab Work preview can be restored
+for 15 minutes with the same authenticated browser login. Only references are
+saved in tab storage, not the chat excerpt. A different login on the same device
+cannot reuse the receipt. Neither handoff nor preview restoration submits a message.
+
+The Windows checks use the standalone Web host, Chromium, a packed plugin and
+offline fixtures, not the desktop shell or a paid provider. The upgrade test
+keeps a disposable session store but creates a fresh Web profile. It checks
+Assistant identity, history, delivery receipt and memory, not migration of user
+configuration. Set `POWERPACK_SEED_BUNDLE` to an unpacked older PowerPack build
+to seed with that build instead of the candidate.
+
+```sh
+node test/integration/dsh-version-upgrade.mjs /path/to/dsh-022-rc5 /path/to/dsh-030-rc2 /path/to/unpacked-package
+POWERPACK_TEST_BUNDLE=/path/to/unpacked-package node test/integration/chat-handoff-browser.mjs /path/to/dsh-030-rc2 /path/to/playwright-core-prefix /path/to/chromium complete
+POWERPACK_TEST_BUNDLE=/path/to/unpacked-package node test/integration/chat-handoff-browser.mjs /path/to/dsh-030-rc2 /path/to/playwright-core-prefix /path/to/chromium partial
+```
 
 ### DSH 0.2.2-rc.5 fresh-profile preview
 

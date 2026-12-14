@@ -21,7 +21,7 @@ try {
     /^(?:scripts\/|test\/|optional-skills\/)|^lib\/(?:dot-migration|preset-composer|runtime-telemetry)\.js$/,
     `Deferred or development-only file in package: ${path}`);
   await writeFile(join(temp, 'package.json'), '{"private":true}');
-  await npm(['install', '--prefix', temp, '--ignore-scripts', '--offline', '--no-audit', '--no-fund', join(temp, pack.filename)]);
+  await npm(['install', '--prefix', temp, '--package-lock=true', '--ignore-scripts', '--offline', '--no-audit', '--no-fund', join(temp, pack.filename)]);
   const requireInstalled = createRequire(join(temp, 'package.json'));
   const installed = JSON.parse(await readFile(requireInstalled.resolve('@local/dsh-powerpack/package.json'), 'utf8'));
   assert.equal(installed.version, pack.version);

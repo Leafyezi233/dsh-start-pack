@@ -245,7 +245,8 @@ try {
       };
       if (preset === 'pp-swarm-full') {
         for (const tool of ['swarm_board', 'session_recall', 'subagent_ops']) assert.ok(tools.has(tool), tool);
-        const shape = listPresetTools(runtime, agent).find(tool => tool.name === 'swarm_board').parameters;
+        const shape = runtime.get('swarm_board', agent)?.parameters ??
+          listPresetTools(runtime, agent).find(tool => tool.name === 'swarm_board').parameters;
         assert.equal(shape.properties.tasks.items.type, 'object');
         assert.deepEqual(shape.properties.result.enum, ['passed', 'changes_requested']);
         assert.equal(shape.properties.notes.type, 'string');

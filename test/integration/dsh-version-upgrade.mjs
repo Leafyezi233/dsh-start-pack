@@ -10,11 +10,12 @@ import { setTimeout as sleep } from 'node:timers/promises';
 const self = fileURLToPath(import.meta.url);
 if (process.argv[2] !== '--phase') {
   const [oldHost, newHost, bundle, browserPrefix, chromiumPath] = process.argv.slice(2).map(value => resolve(value));
-  assert(oldHost && newHost && bundle, 'Pass rc.2 install, rc.5 install, and absolute bundle directory');
+  assert(oldHost && newHost && bundle, 'Pass old host, new host, and candidate bundle directory');
+  const seedBundle = process.env.POWERPACK_SEED_BUNDLE ? resolve(process.env.POWERPACK_SEED_BUNDLE) : bundle;
   const home = await mkdtemp(join(tmpdir(), 'powerpack-dsh-version-'));
   try {
     for (const [phase, host] of [['seed', oldHost], ['upgrade', newHost]]) {
-      const result = spawnSync(process.execPath, [self, '--phase', phase, host, bundle, home, ...(browserPrefix ? [browserPrefix, chromiumPath] : [])], {
+      const result = spawnSync(process.execPath, [self, '--phase', phase, host, phase === 'seed' ? seedBundle : bundle, home, ...(browserPrefix ? [browserPrefix, chromiumPath] : [])], {
         stdio: 'inherit', timeout: process.platform === 'win32' ? 180000 : 60000,
       });
       if (result.error) throw result.error;
@@ -164,7 +165,10 @@ if (process.argv[2] !== '--phase') {
     try {
       assert.equal(observation.source, 'prepared');
       assert.equal(observation.header.cwd, cwd);
-      assert(observation.events.some(e => e.type === 'user/message' && JSON.stringify(e.data).includes(messageId)));
+      const events = typeof observation.data?.readEvents === 'function'
+        ? await observation.data.readEvents(0, observation.cursor + 1)
+        : observation.events;
+      assert(events.some(e => e.type === 'user/message' && JSON.stringify(e.data).includes(messageId)));
     } finally { observation[Symbol.dispose](); }
     console.log(`PASS ${hostVersion} opens a cold Dot written by ${seededBy} without changing ID, history, or memory`);
   }
