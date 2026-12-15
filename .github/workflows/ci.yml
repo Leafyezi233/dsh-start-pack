@@ -33,7 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        dsh: ['0.2.0-rc.2', '0.2.1-rc.5', '0.2.2-rc.5']
+        dsh: ['0.2.0-rc.2', '0.2.1-rc.5', '0.2.2-rc.5', '0.3.0-rc.2']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -61,3 +61,14 @@ jobs:
         env:
           POWERPACK_BROWSER_BUNDLE: ${{ runner.temp }}/artifact/package
         run: node test/integration/stage1-browser.mjs "$RUNNER_TEMP/dsh" "$RUNNER_TEMP/browser" "$CHROMIUM"
+      - name: Cold Assistant upgrade and same-tab draft recovery
+        if: matrix.dsh == '0.3.0-rc.2'
+        shell: bash
+        env:
+          POWERPACK_TEST_BUNDLE: ${{ runner.temp }}/artifact/package
+        run: |
+          npm install --prefix "$RUNNER_TEMP/dsh-old" --no-audit --no-fund @deepseek-ai/dsh@0.2.2-rc.5
+          node test/integration/dsh-version-upgrade.mjs "$RUNNER_TEMP/dsh-old" "$RUNNER_TEMP/dsh" "$POWERPACK_TEST_BUNDLE"
+          for mode in complete partial; do
+            node test/integration/chat-handoff-browser.mjs "$RUNNER_TEMP/dsh" "$RUNNER_TEMP/browser" "$CHROMIUM" "$mode"
+          done

@@ -1,3 +1,4 @@
+import { dismissOnboarding } from './onboarding.mjs';
 // Current-contract stage-one Web acceptance against an unpacked npm artifact; offline model only.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -121,7 +122,8 @@ try {
   assert.ok(token, "DSH did not provide an authentication token");
   browser = await chromium.launch({ executablePath });
   page = await browser.newPage({ locale: "en-US", permissions: ["clipboard-read", "clipboard-write"] });
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(process.platform === 'win32' ? 30000 : 15000);
+  page.setDefaultNavigationTimeout(90000);
   const browserErrors = [];
   let idleStatusRequests = 0;
   const sideRequests = [];
@@ -149,27 +151,19 @@ try {
   page.on("request", countStatus);
   page.on("pageerror", (error) => browserErrors.push(error.message));
   await page.goto(authenticated.href);
+  await page.locator('.pp-mode-dock').waitFor({ timeout: 60000 });
   // Leave the initial page mounted for more than one status refresh interval.
   await new Promise(resolve => setTimeout(resolve, 3300));
   assert.deepEqual(sideRequests, [], "The closed drawer sent a sidecar request");
   assert.ok(idleStatusRequests <= 1, "Unopened SideChat polls global status");
-  const plugins = page.getByRole("button", { name: /^(Plugins|插件)$/ });
-  const notice = page.getByRole("dialog", { name: /Preview Notice|预览/ });
-  const later = page.getByRole("dialog").getByRole("button", { name: /^(Configure later|稍后配置)$/ });
-  const closeSignIn = page.getByRole("dialog", { name: /^(Get started|开始使用)$/ })
-    .getByRole("button", { name: /^(Close|关闭)$/ });
-  const onboarding = notice.getByRole("button", { name: /^(Continue|继续)$/ }).or(later).or(closeSignIn);
   async function clickThroughOnboarding(button) {
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await dismissOnboarding(page);
       try {
-        await button.click({ timeout: 5000 });
+        await button.click({ timeout: 6000 });
         return;
       } catch (error) {
-        if (!(await onboarding.isVisible())) {
-          const dialogButtons = await page.getByRole("dialog").getByRole("button").allTextContents();
-          throw new Error(`${error.message}\nActive dialog buttons: ${JSON.stringify(dialogButtons)}`);
-        }
-        await onboarding.click();
+        if (!await dismissOnboarding(page)) throw error;
       }
     }
     await button.click();

@@ -1,3 +1,4 @@
+import { dismissOnboarding } from './onboarding.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, writeFile, symlink, rm } from 'node:fs/promises';
@@ -13,7 +14,6 @@ const req=createRequire(join(cli,'package.json'));
 const host=async mod=>import(pathToFileURL(req.resolve(mod)).href);
 const from=await host('@deepseek-ai/dsh/profile-boot'), {loadLayeredEnv}=await host('@deepseek-ai/dsh-app-boot'), {LlmAdapter}=await host('@deepseek-ai/dsh-llm');
 const version=JSON.parse(await readFile(join(cli,'node_modules/@deepseek-ai/dsh/package.json'),'utf8')).version;
-const tag=version.startsWith('0.2.0')?'rc2':'rc5';
 const home=await mkdtemp(join(base,'dsh-powerpack-r5-'));
 process.env.DSH_HOME=join(home,'dsh');
 process.env.DSH_TELEMETRY_DISABLED='1';
@@ -68,14 +68,20 @@ const {chromium}=createRequire(join(resolve(playwrightPrefix),'package.json'))('
 const browser=await chromium.launch({executablePath:chromiumPath});
 try{
  const page=await browser.newPage({locale:'en-US'});
- page.setDefaultTimeout(9500);
- await page.goto(url);
+ page.setDefaultTimeout(process.platform === 'win32' ? 30000 : 9500);
+ await page.goto(url, { timeout: 90000 });
+ await page.locator('.pp-mode-dock').waitFor({ timeout: 60000 });
  const project=page.getByRole('treeitem',{name:/^project$/}).first();
  const row=page.locator('[data-row-key="session:'+id+'"]');
- const onboarding=page.getByRole('dialog').getByRole('button',{name:/^(Continue|Configure later|Close)$/}).first();
  for(let i=0;i<4;i++){
-  try{if(await project.getAttribute('aria-expanded',{timeout:1500})==='false')await project.click({timeout:1500});await row.click({timeout:1500});break;}
-  catch(e){if(i===3||!await onboarding.isVisible())throw e;await onboarding.click();}
+  await dismissOnboarding(page);
+  try {
+   if(await project.getAttribute('aria-expanded',{timeout:6000})==='false')await project.click({timeout:6000});
+   await row.click({timeout:6000});
+   break;
+  } catch(error) {
+   if(i===3||!await dismissOnboarding(page))throw error;
+  }
  }
  await page.getByRole('button',{name:'Continue in Work',exact:true}).click();
  const composer=page.locator('[data-composer-card] [contenteditable="true"]');
@@ -102,6 +108,9 @@ try{
  assert.notEqual(workId,id);
  assert(!root.agents.get(workId).session.ownEvents().some(x=>x.type==='user/message'));
  console.log('PASS real DSH ' + version + ': correct and unsent ' + mode + ' handoff draft.');
+ const saved = await page.evaluate(() => JSON.parse(sessionStorage.getItem('powerpack.chatHandoffs.v2')));
+ assert.ok(saved?.rows?.some(row => row.sessionId === workId && row.receiptId), 'missing owner-scoped recovery reference');
+ assert.doesNotMatch(JSON.stringify(saved), /Important: do not deploy|handoff-private-fixture|iVBORw0K/);
  await page.reload();
  const work=page.locator('[data-row-key="session:'+workId+'"]');
  if(await project.getAttribute('aria-expanded')==='false')await project.click();
@@ -112,5 +121,8 @@ try{
  assert.equal(await attachmentToast.textContent(), '', 'restoring the preview does not re-show the toast');
  assert(!root.agents.get(workId).session.ownEvents().some(x=>x.type==='user/message'));
  console.log('PASS real DSH ' + version + ': same-tab refresh restores ' + mode + ' preview on explicit click, never sends.');
-} finally{await browser.close();await root.lifecycle?.dispose?.();}
-setTimeout(()=>process.exit(0),120);
+} finally {
+ await browser.close();
+ try { await root.fiber.dispose(); }
+ finally { await rm(home,{recursive:true,force:true}); }
+}

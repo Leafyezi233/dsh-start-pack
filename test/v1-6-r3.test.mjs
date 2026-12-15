@@ -51,15 +51,21 @@ test('requestId replay is idempotent even after native removal; changed content 
   const f=hostFixture();f.send();f.agent.inbox.nextStep.length=0;
   assert.deepEqual(f.send(),{accepted:true,mode:'existing'});assert.equal(f.send({text:'different'}).reason,'request-id-conflict');assert.deepEqual(f.calls,['steer']);
 });
-test('a long native log only reads the appended tail and remembers withdrawn request IDs', () => {
+test('a long native log only reads the appended tail and remembers withdrawn request IDs', async () => {
   const f = hostFixture();
   f.events.unshift(...Array.from({ length: 5100 }, () => ({ type: 'turn/end', data: { turn: 6 } })));
   const reads = [];
-  Object.defineProperties(f.agent.session, {
+  const { session } = f.agent;
+  Object.defineProperties(session, {
     seq: { get: () => f.events.length },
-    eventAt: { value: index => { reads.push(index); return f.events[index]; } },
-    snapshotEvents: { value: () => assert.fail('native admission must not copy the log') },
+    readEvents: { value: async (start, end) => {
+      assert.ok(end - start <= 256);
+      return f.events.slice(start, end).map((event, i) => { reads.push(start+i); return { ...event, seq: start+i }; });
+    } },
+    eventAt: { get: () => assert.fail('deprecated eventAt') },
+    snapshotEvents: { get: () => assert.fail('native admission must not copy the log') },
   });
+  await host.prepareDotIndex(session);
   assert.deepEqual(f.send(), { accepted: true, mode: 'steer' });
   assert.ok(reads.length >= 5100);
   const [admitted] = f.agent.inbox.nextStep.splice(0);
@@ -67,8 +73,12 @@ test('a long native log only reads the appended tail and remembers withdrawn req
   f.events.push({ type: 'agent/inbox/spliced', data: { target: 'next-step', start: 0, removedCount: 1, inserted: [] } });
 
   reads.length = 0;
+  assert.throws(() => f.send(), /not ready/, 'an event gap cannot admit a duplicate');
+  for (const seq of [removalAt - 1, removalAt])
+    host.observeDotEvent(session, { ...f.events[seq], seq });
+  await host.prepareDotIndex(session);
   assert.deepEqual(f.send(), { accepted: true, mode: 'existing' });
-  assert.ok(reads.includes(removalAt));
+  assert.deepEqual(reads, []);
   assert.ok(reads.length <= 6, `read ${reads.length} events for a single append`);
   reads.length = 0;
   assert.deepEqual(f.send({ text: 'changed' }), { accepted: false, reason: 'request-id-conflict' });

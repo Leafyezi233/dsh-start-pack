@@ -3,6 +3,12 @@ import { randomUUID } from 'node:crypto';
 import { access, mkdir, readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 
+// The Windows DSH sandbox can run Node but denies the test runner's second
+// process. Keep the same test files and sandbox; run the assertions in-process.
+const testCommand = file => process.platform === 'win32'
+  ? 'node --test --test-isolation=none "' + file + '"'
+  : 'node --test ' + file;
+
 function* toolCalls(calls) {
   for (const [index, [name, args]] of calls.entries()) {
     const id = randomUUID();
@@ -88,7 +94,7 @@ export async function verifyDelegation(root, fromHost, cwd) {
       } else if (scenario === 'pp-fixture:worker' && results.length === 1) {
         const shell = process.platform === 'win32' ? 'pwsh' : 'bash';
         yield* toolCalls([[shell, {
-          command: 'node --test delegated.test.cjs',
+          command: testCommand('delegated.test.cjs'),
           description: 'Run delegated test fixture',
           workdir: cwd,
         }]]);
@@ -195,10 +201,10 @@ function assertVerifierShell(result) {
   return 'unavailable';
 }
 
-const verifyCommand = 'node --test verifier.test.cjs';
+const verifyCommand = testCommand('verifier.test.cjs');
 const verifierSource = "require('node:test')('read-only verification fixture', () => require('node:assert/strict').equal(2 * 3, 6));\n";
 
-const tempVerifyCommand = 'node --test verifier-temp.test.cjs';
+const tempVerifyCommand = testCommand('verifier-temp.test.cjs');
 const tempVerifierSource = `
 const { writeFileSync } = require('node:fs');
 const { join } = require('node:path');

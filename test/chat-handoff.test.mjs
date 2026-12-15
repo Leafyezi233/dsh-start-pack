@@ -246,6 +246,30 @@ test('a native browser owner can recover exactly the original prefix without ano
   assert.deepEqual(await handoff({ peer: services.connection.browserPeer }, recoverRequest(result)), { accepted: false });
 });
 
+test('0.3 receipt recovery is bound to the same live, host-attested login, not its device', async () => {
+  const { handoff, services, calls } = fixture();
+  const makeLogin = () => ({ peer: { principal: { kind: 'owner' }, signal: new AbortController().signal } });
+  const first = makeLogin(), second = makeLogin(), unknown = makeLogin();
+  const active = new Set([first.peer, second.peer]);
+  services.deviceHub = { lookup: peer => active.has(peer) ? { id: 'same-device', kind: 'desktop' } : undefined };
+  const scope = handoff.scope(first);
+  assert.match(scope, /^[a-f0-9]{64}$/);
+  assert.notEqual(handoff.scope(second), scope);
+  assert.equal(handoff.scope(unknown), null);
+  const result = await handoff(first, { sourceSessionId: 'chat' });
+  const request = recoverRequest(result);
+  assert.deepEqual(await handoff({ peer: first.peer }, request), result);
+  const reads = calls.filter(([name]) => name === 'read').length;
+  assert.deepEqual(await handoff(second, request), { accepted: false });
+  active.delete(first.peer);
+  assert.equal(handoff.scope(first), null);
+  assert.deepEqual(await handoff(first, request), { accepted: false });
+  services.deviceHub.lookup = () => { throw new Error('directory offline'); };
+  assert.equal(handoff.scope(second), null);
+  assert.deepEqual(await handoff(second, request), { accepted: false });
+  assert.equal(calls.filter(([name]) => name === 'read').length, reads);
+});
+
 test('a receipt checks identity, authorization, target, and expiry before reading a source', async () => {
   let time = 1_000;
   const { handoff, calls } = fixture({ now: () => time });
